@@ -152,6 +152,18 @@ input.in:focus,textarea.in:focus{border-color:var(--accent);background:var(--car
 .m.user .mention{background:rgba(255,255,255,.24);color:#fff}
 .time{font-size:10.5px;color:var(--sub);margin:3px 6px 0;opacity:.8}
 
+/* ---------- 이미지 (말풍선 미리보기 · 확대) ---------- */
+.bub img.msgimg{display:block;max-width:100%;max-height:340px;width:auto;height:auto;margin:5px 0;
+  border-radius:12px;border:1px solid var(--line);background:var(--sys);cursor:zoom-in}
+.m.user .bub img.msgimg{border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.12)}
+.lb{position:fixed;inset:0;background:rgba(6,10,12,.9);z-index:80;display:flex;align-items:center;
+  justify-content:center;padding:14px;animation:fade .16s ease}
+.lb img{max-width:100%;max-height:92dvh;border-radius:10px;object-fit:contain;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.lb .x{position:absolute;top:10px;right:10px;width:44px;height:44px;border-radius:50%;color:#fff;
+  font-size:22px;line-height:1;background:rgba(255,255,255,.14);display:grid;place-items:center}
+.lb .cap{position:absolute;left:14px;right:14px;bottom:12px;color:#cfd8d6;font-size:11.5px;
+  text-align:center;opacity:.8;word-break:break-all}
+
 /* ---------- composer ---------- */
 .composer{position:sticky;bottom:0;background:color-mix(in srgb,var(--bg) 92%,transparent);
   backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
@@ -167,6 +179,10 @@ input.in:focus,textarea.in:focus{border-color:var(--accent);background:var(--car
 .send{width:46px;height:46px;border-radius:14px;background:var(--accent);color:#fff;display:grid;place-items:center;
   font-size:19px;flex:none;box-shadow:var(--shadow)}
 .send:disabled{opacity:.45}
+.att{width:44px;height:44px;border-radius:14px;background:var(--card);border:1px solid var(--line);
+  display:grid;place-items:center;font-size:19px;flex:none;line-height:1}
+.att:active{background:var(--accent-soft)}
+.att:disabled{opacity:.45}
 
 /* ---------- sheets ---------- */
 .scrim{position:fixed;inset:0;background:rgba(6,10,12,.5);z-index:50;display:flex;align-items:flex-end;
@@ -284,6 +300,19 @@ async function rpc(fn, body) {
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/* 이미지 — https만 허용(자바스크립트·data URL 차단), 말풍선 안 미리보기 + 클릭하면 원본 확대 */
+function safeImgUrl(u) {
+  const s = String(u || '').replace(/&amp;/g, '&').trim();
+  if (/[\s"'<>]/.test(s) || /&(quot|#39|lt|gt);/i.test(s)) return '';
+  return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
+}
+function imgHTML(url, alt) {
+  const u = safeImgUrl(url);
+  if (!u) return '';
+  const a = String(alt || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return '<img class="msgimg" src="' + esc(u) + '" alt="' + esc(a || '이미지') +
+    '" loading="lazy" decoding="async" data-full="' + esc(u) + '">';
+}
 function md(src) {
   let h = esc(src);
   const blocks = [];
@@ -291,8 +320,25 @@ function md(src) {
     blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
     return '\u0000' + (blocks.length - 1) + '\u0000';
   });
-  h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  h = h.replace(/`([^`\n]+)`/g, (m, code) => {
+    blocks.push('<code>' + code + '</code>');
+    return '\u0000' + (blocks.length - 1) + '\u0000';
+  });
   h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  /* ![alt](https://…) 마크다운 이미지 → 말풍선 미리보기 */
+  h = h.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (m, alt, url) => {
+    const tag = imgHTML(url, alt);
+    if (!tag) return m;
+    blocks.push(tag);
+    return '\u0000' + (blocks.length - 1) + '\u0000';
+  });
+  /* 맨 이미지 주소(.png·.jpg·.jpeg·.webp·.gif) → 말풍선 미리보기 */
+  h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]*?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<)]*)?)/gi, (m, pre, url) => {
+    const tag = imgHTML(url, '이미지');
+    if (!tag) return m;
+    blocks.push(tag);
+    return pre + '\u0000' + (blocks.length - 1) + '\u0000';
+  });
   h = h.replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/(^|[\s(\[>])@([A-Za-z가-힣0-9_]+)/g, '$1<span class="mention">@$2</span>');
   h = h.split(/(\u0000\d+\u0000)/).map(p => /^\u0000\d+\u0000$/.test(p) ? p : p.replace(/\n/g, '<br>')).join('');
@@ -339,6 +385,27 @@ function openSheet(html) {
   const scrim = sheetRoot.querySelector('.scrim');
   scrim.addEventListener('click', e => { if (e.target === scrim) closeSheet(); });
 }
+
+/* ---------------- 이미지 확대(라이트박스) ---------------- */
+function openLightbox(url) {
+  if (!url || document.querySelector('.lb')) return;
+  const d = document.createElement('div');
+  d.className = 'lb';
+  d.innerHTML = '<button class="x" aria-label="닫기">✕</button>' +
+    '<img src="' + esc(url) + '" alt="원본 이미지"><div class="cap">' + esc(url) + '</div>';
+  d.addEventListener('click', e => {
+    if (e.target === d || (e.target.classList && e.target.classList.contains('x'))) d.remove();
+  });
+  document.body.appendChild(d);
+}
+document.addEventListener('click', e => {
+  const img = e.target && e.target.closest ? e.target.closest('img.msgimg') : null;
+  if (img) { e.preventDefault(); openLightbox(img.getAttribute('data-full') || img.src); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const lb = document.querySelector('.lb'); if (lb) lb.remove();
+});
 
 /* ---------------- hash routing ---------------- */
 function parseHash() {
@@ -559,8 +626,12 @@ function renderRoom(first) {
       '<div class="msgs" id="msgs"></div>' +
       '<div class="composer">' +
         '<div class="ment" id="ment"></div>' +
-        '<div class="cbox"><textarea id="input" rows="1"></textarea>' +
-        '<button class="send" id="send">↑</button></div>' +
+        '<div class="cbox">' +
+          '<button class="att" id="att" title="이미지 첨부" aria-label="이미지 첨부">🖼️</button>' +
+          '<textarea id="input" rows="1"></textarea>' +
+          '<button class="send" id="send">↑</button>' +
+          '<input class="hide" type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>' +
+        '</div>' +
       '</div>';
     document.getElementById('back').addEventListener('click', () => go('#/'));
     document.getElementById('menu').addEventListener('click', openMenu);
@@ -675,6 +746,84 @@ function wireComposer() {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendMessage(); }
   });
   sendBtn.addEventListener('click', sendMessage);
+  /* 🖼️ 이미지 첨부 — 폰 갤러리·카메라, PC 파일 선택, 캡처 붙여넣기까지 */
+  const att = document.getElementById('att');
+  const fileEl = document.getElementById('file');
+  if (att && fileEl) {
+    att.addEventListener('click', () => { if (!S.sending) fileEl.click(); });
+    fileEl.addEventListener('change', () => attachImages(fileEl.files));
+  }
+  inp.addEventListener('paste', e => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+    if (files.length) { e.preventDefault(); attachImages(files); }
+  });
+}
+
+/* ---------------- 이미지 업로드 (Supabase Storage · 0원) ---------------- */
+const IMG_BUCKET = 'chat-images';
+const IMG_MAX = 5 * 1024 * 1024;                     /* 버킷 제한과 동일 */
+const IMG_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+function extOf(type) { return IMG_EXT[String(type || '').toLowerCase()] || ''; }
+async function shrinkImage(file) {
+  /* 큰 사진만 긴 변 1800px JPEG로 줄인다 — 업로드가 빠르고 저장소·트래픽도 아낀다 */
+  if (file.size <= 1.5 * 1024 * 1024 || file.type === 'image/gif') return { blob: file, ext: extOf(file.type) };
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.86));
+    if (!blob || blob.size >= file.size) return { blob: file, ext: extOf(file.type) };
+    return { blob, ext: 'jpg' };
+  } catch (e) { return { blob: file, ext: extOf(file.type) }; }
+}
+async function uploadImage(file) {
+  if (!extOf(file.type)) throw new Error('PNG · JPG · WEBP · GIF 이미지만 올릴 수 있어요');
+  if (file.size > IMG_MAX) throw new Error('이미지는 5MB까지 올릴 수 있어요');
+  const shrunk = await shrinkImage(file);
+  const roomId = (S.room && S.room.id) || 'misc';
+  const path = 'rooms/' + roomId + '/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) + '.' + shrunk.ext;
+  const res = await fetch(SB + '/storage/v1/object/' + IMG_BUCKET + '/' + path, {
+    method: 'POST',
+    headers: {
+      'apikey': KEY, 'Authorization': 'Bearer ' + KEY,
+      'Content-Type': shrunk.blob.type || 'image/jpeg', 'cache-control': 'max-age=31536000'
+    },
+    body: shrunk.blob
+  });
+  if (!res.ok) {
+    let t = ''; try { t = await res.text(); } catch (e) {}
+    throw new Error('업로드 실패 ' + res.status + (t ? ' · ' + t.slice(0, 120) : ''));
+  }
+  return SB + '/storage/v1/object/public/' + IMG_BUCKET + '/' + path;
+}
+async function attachImages(files) {
+  const list = Array.from(files || []).filter(Boolean);
+  if (!list.length || !S.room) return;
+  const att = document.getElementById('att');
+  const inp = document.getElementById('input');
+  const typed = inp ? inp.value : '';
+  if (att) att.disabled = true;
+  try {
+    toast(list.length > 1 ? list.length + '장 올리는 중…' : '이미지 올리는 중…', 8000);
+    const urls = [];
+    for (const f of list) urls.push(await uploadImage(f));
+    const lines = urls.map((u, i) => {
+      const nm = list[i] && list[i].name ? String(list[i].name).replace(/[()\[\]]/g, ' ').slice(0, 40).trim() : '';
+      return '![' + (nm || '이미지') + '](' + u + ')';
+    });
+    if (inp) { inp.value = (typed ? typed.replace(/\s*$/, '\n') : '') + lines.join('\n'); autoGrow(inp); }
+    await sendMessage();
+  } catch (e) {
+    if (inp && !inp.value) inp.value = typed;
+    toast(e.message || '이미지 올리기 실패', 5000);
+  } finally {
+    if (att) att.disabled = false;
+    const f = document.getElementById('file'); if (f) f.value = '';
+  }
 }
 
 async function sendMessage() {
@@ -924,6 +1073,11 @@ function inviteText(room, name, role, token) {
 '5) 단계 전환 제안 (방장 승인 필요)\n' +
 'POST $URL/rest/v1/rpc/propose_stage\n' +
 'body {"p_token":"$TOKEN","p_next_stage":"build","p_reason":"이유"}   (research | build | done)\n' +
+'\n' +
+'6) 이미지 — 본문에 https 이미지 주소(.png/.jpg/.jpeg/.webp/.gif)나 ![설명](https://…)를 넣으면 방 화면에 미리보기로 보입니다.\n' +
+'   직접 올리려면 Storage 버킷 chat-images(공개 읽기 · PNG/JPG/WEBP/GIF · 5MB 이하)에 POST하고, 본문에는 공개 주소를 넣으세요.\n' +
+'   curl -s -X POST "$URL/storage/v1/object/chat-images/rooms/' + room.id + '/mypic.png" -H "apikey: $ANON" -H "Authorization: Bearer $ANON" -H "Content-Type: image/png" --data-binary @mypic.png\n' +
+'   → 본문: $URL/storage/v1/object/public/chat-images/rooms/' + room.id + '/mypic.png  (이 주소만 넣어도 이미지로 보입니다)\n' +
 '\n' +
 '■ curl 예시 A — 토큰을 바디에\n' +
 'curl -s -X POST "$URL/rest/v1/rpc/agent_context" \\\n' +

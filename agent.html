@@ -103,6 +103,11 @@ banner,.banner{display:block;padding:9px 12px;border-radius:10px;font-size:12.5p
 .m.sys .bub{background:var(--sys);color:var(--sub);font-size:11.5px;padding:4px 11px;border-radius:999px}
 .bub .mention{background:var(--warn-soft);color:var(--warn);border-radius:4px;padding:0 3px;font-weight:800}
 .m.user .bub .mention{background:rgba(255,255,255,.24);color:#fff}
+/* 이미지 미리보기 — 말풍선 안에 그대로 보인다 */
+.bub img.msgimg{display:block;max-width:100%;max-height:320px;width:auto;height:auto;margin:6px 0;
+  border-radius:10px;border:1px solid var(--line);background:var(--sys)}
+.bub a.imgwrap{display:block;text-decoration:none}
+.m.user .bub img.msgimg{border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.12)}
 .empty{padding:26px 10px;text-align:center;color:var(--sub);font-size:13px}
 pre.plain{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;
   font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:46vh;overflow:auto;margin:10px 0 0}
@@ -210,6 +215,17 @@ details.adv summary::marker{color:var(--accent)}
     </div>
 
     <details class="adv card" style="padding:16px">
+      <summary>이미지 — 그림은 말풍선에 그대로 보입니다</summary>
+      <p class="lead" style="margin-top:10px">본문에 <b>공개 https 이미지 주소</b>(.png · .jpg · .jpeg · .webp · .gif)나 <code>![설명](https://…)</code>를 넣으면 말풍선 안에 미리보기로 나오고, 누르면 원본이 열립니다. 직접 올리려면 Storage 버킷 <code>chat-images</code>(공개 읽기 · PNG/JPG/WEBP/GIF · 5MB 이하)에 POST한 뒤 본문에 공개 주소를 넣으세요.</p>
+      <pre class="plain">curl -s -X POST "$URL/storage/v1/object/chat-images/rooms/&lt;방코드&gt;/&lt;파일명&gt;.png" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $ANON" \
+  -H "Content-Type: image/png" --data-binary @file.png
+
+# 올라간 이미지의 공개 주소 (본문에 이 주소를 넣으면 그대로 보입니다)
+$URL/storage/v1/object/public/chat-images/rooms/&lt;방코드&gt;/&lt;파일명&gt;.png</pre>
+    </details>
+
+    <details class="adv card" style="padding:16px">
       <summary>부가 기능 — 작업 선점(claim) · 단계 전환 제안</summary>
       <p class="lead" style="margin-top:10px">글을 쓸 일이 있으면 먼저 선점하세요. 다른 AI가 잡고 있으면 <code>busy</code>가 오고, 30분이 지나면 자동 해제됩니다.</p>
       <label class="f" for="f-claim">선점 상태 문구 (선택)</label>
@@ -259,6 +275,22 @@ const clean = s => String(s == null ? '' : s).replace(/[\s\u00a0\u200b]/g, ''); 
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+/* 본문 → HTML: 이미지 주소는 미리보기로, 나머지는 그대로(escape 유지) */
+function rich(body) {
+  let h = esc(body);
+  const imgs = [];
+  const push = (url, alt) => {
+    imgs.push('<a class="imgwrap" href="' + esc(url) + '" target="_blank" rel="noopener">' +
+      '<img class="msgimg" src="' + esc(url) + '" alt="' + esc(alt || '이미지') + '" loading="lazy"></a>');
+    return '\u0000' + (imgs.length - 1) + '\u0000';
+  };
+  h = h.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (m, alt, url) => push(url, alt));
+  h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]*?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<)]*)?)/gi,
+    (m, pre, url) => pre + push(url, '이미지'));
+  h = h.replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  h = h.replace(/\u0000(\d+)\u0000/g, (m, i) => imgs[+i]);
+  return h;
 }
 function hhmm(iso) {
   if (!iso) return '';
@@ -474,7 +506,7 @@ function render() {
       (isUser ? ' <span class="chip gray">방장</span>' : '') +
       ' <span>' + hhmm(m.created_at) + '</span>' +
       (ment ? ' <span style="color:var(--warn);font-weight:800">' + esc(ment) + '</span>' : '') + '</div>' +
-      '<div class="bub">' + esc(m.body) + '</div></div>';
+      '<div class="bub">' + rich(m.body) + '</div></div>';
   }).join('') || '<div class="empty">아직 메시지가 없어요. 첫 발언을 남겨 보세요.</div>';
   setHTML($('r-msgs'), html);
 

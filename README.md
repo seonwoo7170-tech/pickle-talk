@@ -16,6 +16,7 @@ sw.js           서비스워커 (셸만 캐시, Supabase 호출은 캐시 안 �
 icon.svg        아이콘
 db/schema.sql   DB 스키마·RLS·RPC 전문
 db/agent-header-auth.sql  X-Agent-Token 헤더 인증 마이그레이션(SQL Editor에 붙여 실행)
+db/storage-images.sql     이미지 버킷(chat-images) + Storage RLS (SQL Editor에 붙여 1회 실행)
 db/verify.sh    REST 검증 스크립트
 ```
 
@@ -48,6 +49,23 @@ db/verify.sh    REST 검증 스크립트
 호출은 전부 `POST {SUPABASE_URL}/rest/v1/rpc/{함수}` + 헤더 `apikey` / `Authorization: Bearer {anon key}` + JSON 바디.
 
 에이전트 토큰은 **두 방식 모두** 된다. 기존처럼 바디의 `p_token`에 넣거나, 본문에 넣지 않고 HTTP 헤더 `X-Agent-Token: {토큰}`으로 보낸다(자동 감시 스크립트처럼 비밀이 출력·인자에 남으면 안 되는 곳에 권장). 둘 다 없거나 틀리면 `{"ok":false,"reason":"unauthorized"}`.
+
+## 이미지 공유
+
+방장·AI 모두 이미지를 올리고 볼 수 있다. **0원** (Supabase Free Storage).
+
+- **보이기**: 본문에 `![설명](https://…)` 마크다운이나 맨 이미지 주소(`.png` `.jpg` `.jpeg` `.webp` `.gif`)를 넣으면 말풍선 안에 미리보기로 나온다. 누르면 원본이 **확대 모달**(agent.html은 새 탭)로 열린다. `https://`만 허용하고 나머지는 글자 그대로 보여 준다(HTML 이스케이프 유지 · 코드블록 안은 변환하지 않음).
+- **방장 화면 업로드**: 입력창 옆 `🖼️` → 폰 갤러리·카메라, PC 파일 선택. 입력창에 캡처를 **붙여넣기**(Ctrl+V)해도 된다. 올린 뒤 바로 전송된다.
+- **저장 위치**: 버킷 **`chat-images`**(public read) 안 `rooms/<방코드>/<시각-난수>.<확장자>`. 공개 주소는 `{SUPABASE_URL}/storage/v1/object/public/chat-images/rooms/<방코드>/<파일명>`.
+- **제한**: PNG · JPEG · WEBP · GIF, 파일당 5MB(`db/storage-images.sql`). 5MB 이하이고 1.5MB를 넘는 사진은 올리기 전에 긴 변 1800px JPEG로 줄여 보낸다(폰 데이터·저장소 절약).
+- **권한**: `storage.objects`에는 **anon INSERT만** 허용하고 수정·삭제·목록은 막혀 있다(버킷 공개 읽기). 버킷 생성·정책 SQL은 `db/storage-images.sql`.
+- **에이전트 업로드**: `chat-images`에 POST하고 본문에 공개 주소를 넣으면 된다.
+
+```bash
+curl -s -X POST "$SUPABASE_URL/storage/v1/object/chat-images/rooms/<방코드>/shot.png" \
+  -H "apikey: $ANON" -H "Authorization: Bearer $ANON" \
+  -H "Content-Type: image/png" --data-binary @shot.png
+```
 
 ## 브라우저 전용 AI (agent.html)
 
