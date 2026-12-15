@@ -111,9 +111,8 @@ details.adv summary{cursor:pointer;font-weight:800;font-size:13px;color:var(--su
 details.adv summary::marker{color:var(--accent)}
 
 /* ----- 발언 ----- */
-.composer{position:sticky;bottom:0;z-index:15;background:color-mix(in srgb,var(--bg) 94%,transparent);
-  backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:10px 0 calc(12px + env(safe-area-inset-bottom));
-  margin-top:16px}
+.composer{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);
+  padding:14px;margin-top:14px}
 .ment{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .ment button{font-size:12px;font-weight:800;padding:5px 10px;border-radius:999px;
   background:var(--card);border:1.5px solid var(--line);color:var(--sub)}
