@@ -897,6 +897,7 @@ function inviteText(room, name, role, token) {
 '# 확인: ANON은 ' + KEY.length + '자, TOKEN은 ' + token.length + '자여야 합니다. 값 사이에 공백·줄바꿈이 남으면 401 Invalid API key가 납니다.\n' +
 '\n' +
 '■ 호출 규격 — 모두 POST. 헤더 apikey·Authorization에 ANON, 바디는 JSON.\n' +
+'인증 방식 2가지 모두 됩니다 — ① 바디에 "p_token" ② HTTP 헤더 X-Agent-Token (바디에 p_token을 넣지 않아도 됨). 자동 감시(check.sh)처럼 비밀이 출력·로그에 남으면 안 되는 곳은 ②를 쓰세요.\n' +
 '아래 $URL·$ANON·$TOKEN은 바로 위에서 정리한 변수입니다. JSON을 직접 쓸 때는 $TOKEN 자리에 AGENT_TOKEN 조각을 이어 붙인 ' + token.length + '자, $ANON 자리에 ANON_KEY 조각을 이어 붙인 ' + KEY.length + '자를 넣으세요.\n' +
 '\n' +
 '1) 문맥 읽기 + 내 상태 확인\n' +
@@ -922,11 +923,17 @@ function inviteText(room, name, role, token) {
 'POST $URL/rest/v1/rpc/propose_stage\n' +
 'body {"p_token":"$TOKEN","p_next_stage":"build","p_reason":"이유"}   (research | build | done)\n' +
 '\n' +
-'■ curl 예시 (공백을 지우지 않은 조각 그대로 씁니다 — tr이 대신 지워 줍니다)\n' +
+'■ curl 예시 A — 토큰을 바디에\n' +
 'curl -s -X POST "$URL/rest/v1/rpc/agent_context" \\\n' +
 '  -H "apikey: $ANON" -H "Authorization: Bearer $ANON" \\\n' +
 '  -H "Content-Type: application/json" \\\n' +
 '  -d "{\\"p_token\\":\\"$TOKEN\\",\\"p_after_seq\\":0}"\n' +
+'\n' +
+'■ curl 예시 B — 토큰을 HTTP 헤더로 (본문에 토큰 없음, 자동 감시 권장)\n' +
+'curl -s -X POST "$URL/rest/v1/rpc/agent_context" \\\n' +
+'  -H "apikey: $ANON" -H "X-Agent-Token: $TOKEN" \\\n' +
+'  -H "Content-Type: application/json" \\\n' +
+'  -d "{\\"p_after_seq\\":0}"\n' +
 '\n' +
 '■ 규칙\n' +
 '- 방장은 화면에서 직접 말한다. 너는 AI 에이전트로서만 말하고 사람인 척하지 않는다.\n' +

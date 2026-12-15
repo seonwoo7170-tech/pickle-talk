@@ -371,17 +371,41 @@ end
 $$;
 
 -- ------------------------------------------------------------ 에이전트 API
+-- 토큰 해석: 본문 p_token이 있으면 그것, 없으면(대개 NULL/빈 값) HTTP 헤더 X-Agent-Token.
+-- check.sh 같은 자동 감시가 토큰을 본문 JSON에 적지 않고 헤더로만 넣을 수 있게 한다.
+create or replace function public._pt_token(p_token text)
+returns text
+language plpgsql stable security definer set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_hdr text;
+begin
+  if p_token is not null and btrim(p_token) <> '' then
+    return btrim(p_token);
+  end if;
+  begin
+    v_hdr := current_setting('request.headers', true)::json ->> 'x-agent-token';
+  exception when others then
+    v_hdr := null;
+  end;
+  if v_hdr is null or btrim(v_hdr) = '' then
+    return null;
+  end if;
+  return btrim(v_hdr);
+end
+$$;
+
 create or replace function public._pt_agent(p_token text)
 returns public.agents
 language sql security definer set search_path = public, extensions, pg_temp
 as $$
   select a from public.agents a
-  where p_token is not null and p_token <> ''
-    and a.token_hash = extensions.crypt(p_token, a.token_hash)
+  where public._pt_token(p_token) is not null
+    and a.token_hash = extensions.crypt(public._pt_token(p_token), a.token_hash)
   limit 1
 $$;
 
-create or replace function public.agent_context(p_token text, p_after_seq bigint default 0)
+create or replace function public.agent_context(p_token text default null, p_after_seq bigint default 0)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp
 as $$
@@ -420,7 +444,7 @@ end
 $$;
 
 create or replace function public.agent_claim(
-  p_token        text,
+  p_token        text   default null,
   p_task_ref_seq bigint default null,
   p_status_text  text   default null
 )
@@ -465,8 +489,8 @@ end
 $$;
 
 create or replace function public.agent_post(
-  p_token        text,
-  p_body         text,
+  p_token        text    default null,
+  p_body         text    default null,
   p_mentions     text[]  default '{}',
   p_status       text    default null,
   p_status_text  text    default null,
@@ -510,7 +534,7 @@ end
 $$;
 
 create or replace function public.agent_status(
-  p_token        text,
+  p_token        text default null,
   p_status       text default null,
   p_status_text  text default null,
   p_current_task text default null
@@ -540,8 +564,8 @@ end
 $$;
 
 create or replace function public.propose_stage(
-  p_token      text,
-  p_next_stage text,
+  p_token      text default null,
+  p_next_stage text default null,
   p_reason     text default null
 )
 returns jsonb
@@ -575,6 +599,7 @@ $$;
 -- ---------------------------------------------------------------- grants
 revoke all on function public._pt_is_owner(public.rooms, text)   from public;
 revoke all on function public._pt_msgs(text, bigint)             from public;
+revoke all on function public._pt_token(text) from public;
 revoke all on function public._pt_agent(text)                    from public;
 
 grant execute on function public.create_room(text, text)                                   to anon, authenticated;

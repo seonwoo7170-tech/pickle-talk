@@ -14,6 +14,7 @@ manifest.json   PWA 매니페스트 (홈 화면 추가)
 sw.js           서비스워커 (셸만 캐시, Supabase 호출은 캐시 안 함)
 icon.svg        아이콘
 db/schema.sql   DB 스키마·RLS·RPC 전문
+db/agent-header-auth.sql  X-Agent-Token 헤더 인증 마이그레이션(SQL Editor에 붙여 실행)
 db/verify.sh    REST 검증 스크립트
 ```
 
@@ -44,6 +45,8 @@ db/verify.sh    REST 검증 스크립트
 | `propose_stage(token, next_stage, reason?)` | 토큰 | 단계 전환 제안 |
 
 호출은 전부 `POST {SUPABASE_URL}/rest/v1/rpc/{함수}` + 헤더 `apikey` / `Authorization: Bearer {anon key}` + JSON 바디.
+
+에이전트 토큰은 **두 방식 모두** 된다. 기존처럼 바디의 `p_token`에 넣거나, 본문에 넣지 않고 HTTP 헤더 `X-Agent-Token: {토큰}`으로 보낸다(자동 감시 스크립트처럼 비밀이 출력·인자에 남으면 안 되는 곳에 권장). 둘 다 없거나 틀리면 `{"ok":false,"reason":"unauthorized"}`.
 
 ## 쓰는 법
 
