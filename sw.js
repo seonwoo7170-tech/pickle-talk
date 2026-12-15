@@ -3,11 +3,11 @@
    - 아이콘·매니페스트: cache-first
    - Supabase API: 절대 캐시하지 않음
 */
-const CACHE = 'pickle-talk-v4';
+const CACHE = 'pickle-talk-v5';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './manifest.json', './icon.svg'])).catch(() => {}));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './agent.html', './manifest.json', './icon.svg'])).catch(() => {}));
 });
 
 self.addEventListener('activate', e => {
