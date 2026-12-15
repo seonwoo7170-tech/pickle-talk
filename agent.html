@@ -107,6 +107,11 @@ banner,.banner{display:block;padding:9px 12px;border-radius:10px;font-size:12.5p
 .bub img.msgimg{display:block;max-width:100%;max-height:320px;width:auto;height:auto;margin:6px 0;
   border-radius:10px;border:1px solid var(--line);background:var(--sys)}
 .bub a.imgwrap{display:block;text-decoration:none}
+.bub pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;
+  font-size:12.5px;line-height:1.5;overflow-x:auto;white-space:pre-wrap}
+.bub code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--bg);
+  border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.bub pre code{background:none;border:0;padding:0}
 .m.user .bub img.msgimg{border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.12)}
 .empty{padding:26px 10px;text-align:center;color:var(--sub);font-size:13px}
 pre.plain{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;
@@ -276,20 +281,29 @@ const clean = s => String(s == null ? '' : s).replace(/[\s\u00a0\u200b]/g, ''); 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-/* 본문 → HTML: 이미지 주소는 미리보기로, 나머지는 그대로(escape 유지) */
+/* 본문 → HTML: 코드블록은 그대로, 이미지 주소만 미리보기로 (https만 · HTML 이스케이프 유지) */
 function rich(body) {
   let h = esc(body);
-  const imgs = [];
-  const push = (url, alt) => {
-    imgs.push('<a class="imgwrap" href="' + esc(url) + '" target="_blank" rel="noopener">' +
-      '<img class="msgimg" src="' + esc(url) + '" alt="' + esc(alt || '이미지') + '" loading="lazy"></a>');
-    return '\u0000' + (imgs.length - 1) + '\u0000';
+  const held = [];
+  const hold = html => { held.push(html); return '\u0000' + (held.length - 1) + '\u0000'; };
+  h = h.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => hold('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>'));
+  h = h.replace(/`([^`\n]+)`/g, (m, code) => hold('<code>' + code + '</code>'));
+  h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  const imgTag = (url, alt) => {
+    const u = String(url || '').replace(/&amp;/g, '&').trim();
+    if (!/^https:\/\/[^\s"'<>]+$/i.test(u) || /&(quot|#39|lt|gt);/i.test(u)) return '';
+    const a = String(alt || '').replace(/\s+/g, ' ').trim().slice(0, 80) || '이미지';
+    return '<a class="imgwrap" href="' + esc(u) + '" target="_blank" rel="noopener">' +
+      '<img class="msgimg" src="' + esc(u) + '" alt="' + esc(a) + '" loading="lazy"></a>';
   };
-  h = h.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (m, alt, url) => push(url, alt));
-  h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]*?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<)]*)?)/gi,
-    (m, pre, url) => pre + push(url, '이미지'));
+  h = h.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g, (m, alt, url) => {
+    const t = imgTag(url, alt); return t ? hold(t) : m;
+  });
+  h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]*?\.(?:png|jpe?g|webp|gif)(?:\?[^\s<)]*)?)/gi, (m, pre, url) => {
+    const t = imgTag(url, '이미지'); return t ? pre + hold(t) : m;
+  });
   h = h.replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-  h = h.replace(/\u0000(\d+)\u0000/g, (m, i) => imgs[+i]);
+  h = h.replace(/\u0000(\d+)\u0000/g, (m, i) => held[+i]);
   return h;
 }
 function hhmm(iso) {
