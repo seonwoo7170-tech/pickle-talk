@@ -487,18 +487,34 @@ function askPasscode(title) {
   document.getElementById('pc').addEventListener('keydown', e => { if (e.key === 'Enter') go2(); });
 }
 
+function setHTML(el, html) {
+  if (!el) return false;
+  if (el.__h === html) return false;      // 내용이 같으면 DOM을 건드리지 않는다
+  el.innerHTML = html; el.__h = html; return true;
+}
+
+async function onApprove(e) {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const proposed = S.room.proposed_stage && S.room.proposed_stage.next_stage;
+  try {
+    const res = await rpc('approve_stage', { p_room_id: S.room.id, p_owner_key: S.ownerKey, p_stage: proposed || null });
+    if (res && res.ok) toast('단계 이동: ' + STAGE[res.stage]); else toast('승인 실패');
+    await sync(false);
+  } catch (err) { toast('실패: ' + err.message); btn.disabled = false; }
+}
+
 function renderRoom(first) {
   const r = S.room;
   const owner = S.role === 'owner';
   const proposed = r.proposed_stage && r.proposed_stage.next_stage;
-  const agentNames = S.agents.map(a => a.name);
-
   const built = !!document.getElementById('msgs');
+
   if (!built || first) {
     app.innerHTML =
       '<div class="top"><div class="top-in">' +
         '<button class="icon-btn" id="back">‹</button>' +
-        '<div class="grow"><div class="title-mini" id="rtitle">' + esc(r.title) + '</div>' +
+        '<div class="grow"><div class="title-mini" id="rtitle"></div>' +
         '<div class="sub-mini" id="rsub"></div></div>' +
         '<button class="icon-btn" id="menu">⋯</button>' +
       '</div></div>' +
@@ -508,7 +524,7 @@ function renderRoom(first) {
       '<div class="msgs" id="msgs"></div>' +
       '<div class="composer">' +
         '<div class="ment" id="ment"></div>' +
-        '<div class="cbox"><textarea id="input" rows="1" placeholder="' + (r.paused ? '일시정지 중 — 재개하면 보낼 수 있어요' : '메시지 · @로 AI 부르기') + '"></textarea>' +
+        '<div class="cbox"><textarea id="input" rows="1"></textarea>' +
         '<button class="send" id="send">↑</button></div>' +
       '</div>';
     document.getElementById('back').addEventListener('click', () => go('#/'));
@@ -516,31 +532,22 @@ function renderRoom(first) {
     wireComposer();
   }
 
-  document.getElementById('rtitle').textContent = r.title;
-  document.getElementById('rsub').textContent = (owner ? '방장' : '게스트') + ' · ' +
-    (r.paused ? '일시정지' : '진행 중') + ' · AI ' + S.agents.length + '명';
+  const rt = document.getElementById('rtitle'); if (rt) rt.textContent = r.title;
+  const rs = document.getElementById('rsub');
+  if (rs) rs.textContent = (owner ? '방장' : '게스트') + ' · ' + (r.paused ? '일시정지' : '진행 중') + ' · AI ' + S.agents.length + '명';
 
-  /* stage bar */
-  const sb = document.getElementById('stagebar');
-  sb.innerHTML = ['research', 'build', 'done'].map((k, i) =>
+  /* ---- 단계 ---- */
+  const sbHtml = ['research', 'build', 'done'].map((k, i) =>
     (i ? '<span class="arrow">›</span>' : '') +
     '<div class="seg ' + (r.stage === k ? 'on ' + k : '') + '">' + STAGE_EM[k] + ' ' + STAGE[k] + '</div>'
-  ).join('') +
-  (proposed ? '<button class="approve" id="approve">승인 ' + STAGE[proposed] + '</button>' : '');
-  const ap = document.getElementById('approve');
-  if (ap) ap.addEventListener('click', async () => {
-    ap.disabled = true;
-    try {
-      const res = await rpc('approve_stage', { p_room_id: r.id, p_owner_key: S.ownerKey, p_stage: proposed });
-      if (res && res.ok) toast('단계 이동: ' + STAGE[res.stage]);
-      else toast('승인 실패');
-      await sync(true);
-    } catch (e) { toast('실패: ' + e.message); ap.disabled = false; }
-  });
+  ).join('') + (proposed ? '<button class="approve" id="approve">승인 ' + STAGE[proposed] + '</button>' : '');
+  if (setHTML(document.getElementById('stagebar'), sbHtml)) {
+    const ap = document.getElementById('approve');
+    if (ap) ap.addEventListener('click', onApprove);
+  }
 
-  /* agents */
-  const ag = document.getElementById('agents');
-  ag.innerHTML = S.agents.length ? S.agents.map(a => {
+  /* ---- AI 목록 ---- */
+  const agHtml = S.agents.length ? S.agents.map(a => {
     const st = a.status || 'idle';
     const label = st === 'writing' ? '작업 중' : st === 'reviewing' ? '검토 중' : '대기';
     return '<div class="ag" data-agent="' + esc(a.name) + '">' +
@@ -548,30 +555,29 @@ function renderRoom(first) {
       (a.role ? ' <small>' + esc(a.role) + '</small>' : '') +
       ' <small>· ' + label + (a.status_text ? ' · ' + esc(a.status_text) : '') + '</small></div>';
   }).join('') : '<div class="ag" style="opacity:.65">아직 AI가 없어요 · ⋯ 에서 초대</div>';
-  ag.querySelectorAll('[data-agent]').forEach(el => el.addEventListener('click', () => {
-    const name = el.dataset.agent;
-    const a = S.agents.find(x => x.name === name);
-    if (a) openAgentInfo(a);
-  }));
+  const ag = document.getElementById('agents');
+  if (setHTML(ag, agHtml)) {
+    ag.querySelectorAll('[data-agent]').forEach(el => el.addEventListener('click', () => {
+      const a = S.agents.find(x => x.name === el.dataset.agent);
+      if (a) openAgentInfo(a);
+    }));
+  }
 
-  /* banners */
-  const bn = document.getElementById('banners');
-  let html = '';
-  if (r.paused) html += '<div class="claimbar pausedbar">⏸ 일시정지 — AI는 쓰지 않고 대기합니다</div>';
+  /* ---- 배너 ---- */
+  let bnHtml = '';
+  if (r.paused) bnHtml += '<div class="claimbar pausedbar">⏸ 일시정지 — AI는 쓰지 않고 대기합니다</div>';
   if (S.claim) {
-    const mine = S.claim.status_text ? ' · ' + esc(S.claim.status_text) : '';
-    html += '<div class="claimbar"><span class="dot writing"></span>' + esc(S.claim.agent_name) + ' 리드 중' + mine +
+    bnHtml += '<div class="claimbar"><span class="dot writing"></span>' + esc(S.claim.agent_name) + ' 리드 중' +
+      (S.claim.status_text ? ' · ' + esc(S.claim.status_text) : '') +
       '<span class="sp"></span><small style="opacity:.7">' + ago(S.claim.claimed_at) + '</small></div>';
   }
-  bn.innerHTML = html;
+  setHTML(document.getElementById('banners'), bnHtml);
 
-  /* messages */
+  /* ---- 메시지 ---- */
   const box = document.getElementById('msgs');
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  box.innerHTML = S.msgs.map(m => {
-    if (m.sender_type === 'system') {
-      return '<div class="m sys"><div class="bub">' + esc(m.body) + '</div></div>';
-    }
+  const nearBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  const msgHtml = S.msgs.map(m => {
+    if (m.sender_type === 'system') return '<div class="m sys"><div class="bub">' + esc(m.body) + '</div></div>';
     const isUser = m.sender_type === 'user';
     const a = !isUser ? S.agents.find(x => x.name === m.sender) : null;
     return '<div class="m ' + (isUser ? 'user' : 'agent') + '">' +
@@ -579,20 +585,25 @@ function renderRoom(first) {
       '<div class="bub">' + md(m.body) + '</div>' +
       '<div class="time">' + hhmm(m.created_at) + '</div></div>';
   }).join('') || '<div class="empty">첫 메시지를 남겨 보세요.</div>';
-  if (first || nearBottom) box.scrollTop = box.scrollHeight;
+  if (setHTML(box, msgHtml) && (first || nearBottom)) box.scrollTop = box.scrollHeight;
 
-  /* mention chips */
+  /* ---- 멘션 칩 ---- */
+  const names = S.agents.length ? S.agents.map(a => a.name) : AGENT_PRESET.map(x => x.name);
+  const mentHtml = names.map(n => '<button data-ment="' + esc(n) + '">@' + esc(n) + '</button>').join('') +
+    '<button data-ment="__all">전체에게</button>';
   const ment = document.getElementById('ment');
-  ment.innerHTML = (agentNames.length ? agentNames : AGENT_PRESET.map(x => x.name))
-    .map(n => '<button data-ment="' + esc(n) + '">@' + esc(n) + '</button>').join('') +
-    '<button data-ment-short="전체">전체에게</button>';
-  ment.querySelectorAll('[data-ment]').forEach(b => b.addEventListener('click', () => insertMention('@' + b.dataset.ment + ' ')));
-  ment.querySelector('[data-ment-short]').addEventListener('click', () => {
-    insertMention(agentNames.map(n => '@' + n).join(' ') + ' ');
-  });
+  if (setHTML(ment, mentHtml)) {
+    ment.querySelectorAll('[data-ment]').forEach(b => b.addEventListener('click', () => {
+      const n = b.dataset.ment;
+      insertMention(n === '__all' ? names.map(x => '@' + x).join(' ') + ' ' : '@' + n + ' ');
+    }));
+  }
 
   const inp = document.getElementById('input');
-  if (inp) inp.placeholder = r.paused ? '일시정지 중 — 재개하면 보낼 수 있어요' : '메시지 · @로 AI 부르기';
+  if (inp) {
+    const ph = r.paused ? '일시정지 중 — 재개하면 보낼 수 있어요' : '메시지 · @로 AI 부르기';
+    if (inp.placeholder !== ph) inp.placeholder = ph;
+  }
 }
 
 function insertMention(text) {
