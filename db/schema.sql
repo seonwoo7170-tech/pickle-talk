@@ -353,6 +353,23 @@ begin
 end
 $$;
 
+create or replace function public.delete_room(p_room_id text, p_owner_key text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_room public.rooms;
+begin
+  select * into v_room from public.rooms where id = p_room_id;
+  if not found then return jsonb_build_object('ok', false, 'reason', 'not_found'); end if;
+  if not public._pt_is_owner(v_room, p_owner_key) then
+    return jsonb_build_object('ok', false, 'reason', 'unauthorized');
+  end if;
+  delete from public.rooms where id = p_room_id;
+  return jsonb_build_object('ok', true);
+end
+$$;
+
 -- ------------------------------------------------------------ 에이전트 API
 create or replace function public._pt_agent(p_token text)
 returns public.agents
@@ -567,6 +584,7 @@ grant execute on function public.invite_agent(text, text, text, text)           
 grant execute on function public.remove_agent(text, text, uuid)                            to anon, authenticated;
 grant execute on function public.approve_stage(text, text, text)                           to anon, authenticated;
 grant execute on function public.toggle_pause(text, text, boolean)                         to anon, authenticated;
+grant execute on function public.delete_room(text, text)                                   to anon, authenticated;
 grant execute on function public.agent_context(text, bigint)                               to anon, authenticated;
 grant execute on function public.agent_claim(text, bigint, text)                           to anon, authenticated;
 grant execute on function public.agent_post(text, text, text[], text, text, text)          to anon, authenticated;
