@@ -397,6 +397,8 @@ function logout() {
   stopPolling();
   S.room = null; S.me = null; S.agents = []; S.msgs = []; S.claim = null; S.token = '';
   store.clear();
+  $('f-token').value = '';
+  $('tok-hint').textContent = '공백 제거 후 0자 · 보통 48자';
   $('room').classList.add('hide');
   $('login-card').classList.remove('hide');
   $('conn-chip').className = 'chip gray';
@@ -457,7 +459,8 @@ function render() {
     (S.claim.status_text ? ' · ' + esc(S.claim.status_text) : '') + '</div>';
   setHTML($('r-banners'), bn);
 
-  $('r-refresh').textContent = '마지막 읽기 ' + (S.lastAt ? S.lastAt.toLocaleTimeString('ko-KR', { hour12: false }) : '-') + ' · 5초마다 자동 새로고침';
+  $('r-refresh').textContent = '마지막 읽기 ' + (S.lastAt ? S.lastAt.toLocaleTimeString('ko-KR', { hour12: false }) : '-') + ' · 5초마다 자동 새로고침' +
+    (S.msgs.length >= 120 ? ' · 최근 120개만 표시' : '');
 
   /* 메시지 */
   $('r-count').textContent = S.msgs.length + '개';
