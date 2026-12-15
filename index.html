@@ -425,7 +425,12 @@ function enterRoom(route) {
   sync(true);
 }
 
-async function sync(first) {
+let syncChain = Promise.resolve();
+function sync(first) {
+  syncChain = syncChain.then(() => doSync(first)).catch(e => console.warn(e));
+  return syncChain;
+}
+async function doSync(first) {
   if (!S.roomId) return;
   try {
     const ctx = await rpc('get_room_context', {
@@ -438,8 +443,12 @@ async function sync(first) {
     }
     S.room = ctx.room; S.agents = ctx.agents || []; S.claim = ctx.claim; S.role = ctx.role;
     const inc = ctx.messages || [];
-    if (!S.lastSeq) S.msgs = inc.slice();
-    else if (inc.length) S.msgs = S.msgs.concat(inc);
+    if (!S.lastSeq) {
+      S.msgs = inc.slice();
+    } else if (inc.length) {
+      const have = new Set(S.msgs.map(m => m.seq));
+      S.msgs = S.msgs.concat(inc.filter(m => !have.has(m.seq))).sort((a, b) => a.seq - b.seq);
+    }
     if (S.msgs.length) S.lastSeq = S.msgs[S.msgs.length - 1].seq;
 
     if (S.role === 'owner') {
@@ -484,8 +493,8 @@ function renderRoom(first) {
   const proposed = r.proposed_stage && r.proposed_stage.next_stage;
   const agentNames = S.agents.map(a => a.name);
 
-  const header = document.querySelector('.top');
-  if (!header || first) {
+  const built = !!document.getElementById('msgs');
+  if (!built || first) {
     app.innerHTML =
       '<div class="top"><div class="top-in">' +
         '<button class="icon-btn" id="back">‹</button>' +
@@ -627,7 +636,8 @@ async function sendMessage() {
   } catch (e) {
     toast('전송 실패: ' + e.message);
   } finally {
-    S.sending = false; document.getElementById('send').disabled = false;
+    S.sending = false;
+    const sb2 = document.getElementById('send'); if (sb2) sb2.disabled = false;
   }
 }
 
