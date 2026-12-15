@@ -585,11 +585,12 @@ function renderRoom(first) {
   const agHtml = S.agents.length ? S.agents.map(a => {
     const st = a.status || 'idle';
     const label = st === 'writing' ? '작업 중' : st === 'reviewing' ? '검토 중' : '대기';
+    const note = a.status_text ? (String(a.status_text).length > 12 ? String(a.status_text).slice(0, 12) + '…' : a.status_text) : '';
     return '<div class="ag" data-agent="' + esc(a.name) + '">' +
       avatarHTML(a.name, 'sm') + esc(a.name) +
       (a.role ? ' <small>' + esc(a.role) + '</small>' : '') +
       ' <span class="dot ' + st + '"></span>' +
-      ' <small>' + label + (a.status_text ? ' · ' + esc(a.status_text) : '') + '</small></div>';
+      ' <small>' + label + (note ? ' · ' + esc(note) : '') + '</small></div>';
   }).join('') : '<div class="ag" style="opacity:.65">아직 AI가 없어요 · ⋯ 에서 초대</div>';
   const ag = document.getElementById('agents');
   if (setHTML(ag, agHtml)) {
