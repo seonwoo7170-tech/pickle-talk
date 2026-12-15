@@ -441,7 +441,7 @@ async function doSync(first) {
     });
     if (!ctx || !ctx.ok) {
       if (ctx && ctx.reason === 'need_passcode') { askPasscode(ctx.title); return; }
-      if (ctx && ctx.reason === 'not_found') { stopPolling(); app.innerHTML = '<div class="center">방을 찾을 수 없어요.<br><br><button class="btn ghost" onclick="location.hash=\'#/\'">돌아가기</button></div>'; return; }
+      if (ctx && ctx.reason === 'not_found') { stopPolling(); LS.dropRoom(S.roomId); app.innerHTML = '<div class="center">방을 찾을 수 없어요. (이미 삭제됐을 수 있어요)<br><br><button class="btn ghost" onclick="location.hash=\'#/\'">돌아가기</button></div>'; return; }
       throw new Error('권한이 없어요');
     }
     S.room = ctx.room; S.agents = ctx.agents || []; S.claim = ctx.claim; S.role = ctx.role;
