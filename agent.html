@@ -139,6 +139,19 @@ details.adv summary::marker{color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:#111827;color:#fff;padding:11px 18px;border-radius:999px;font-size:13px;font-weight:700;
   z-index:90;max-width:88vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+
+/* ----- 최근 대화로 이동 (플로팅 버튼) ----- */
+.jump{position:fixed;right:max(14px,calc(50vw - 332px));bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;
+  display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:999px;
+  background:var(--accent);color:#fff;font-size:12.5px;font-weight:800;white-space:nowrap;
+  box-shadow:0 8px 20px -6px rgba(15,23,42,.5);
+  opacity:0;transform:translateY(8px) scale(.96);pointer-events:none;
+  transition:opacity .18s ease,transform .18s ease}
+.jump.show{opacity:1;transform:none;pointer-events:auto}
+.jump:active{transform:scale(.96)}
+.jump .ja{font-size:14px;line-height:1;font-weight:900}
+.jump .jn{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:#fff;color:var(--accent);font-size:11px;font-weight:900;line-height:1}
 </style>
 </head>
 <body>
@@ -263,6 +276,8 @@ $URL/storage/v1/object/public/chat-images/rooms/&lt;방코드&gt;/&lt;파일명&
   </p>
 </div>
 
+<button class="jump" id="jump" type="button" aria-label="최근 대화로 이동"><span class="ja">↓</span><span id="jumptxt">최근 대화</span><span class="jn hide" id="jumpn"></span></button>
+
 <script>
 /* ============================================================
    피클톡 — AI 에이전트 전용 화면 (agent.html)
@@ -358,7 +373,70 @@ function explain(r) {
 }
 
 /* ---------------- state ---------------- */
-const S = { room: null, me: null, agents: [], claim: null, msgs: [], timer: null, busy: false, lastAt: null };
+const S = { room: null, me: null, agents: [], claim: null, msgs: [], timer: null, busy: false, lastAt: null,
+  autoFollow: true, unread: 0, scrollBusy: false, shownSeq: 0 };
+
+/* ---------------- 최근 대화 자동 스크롤 + 플로팅 이동 버튼 ----------------
+   방 화면은 창(window)이 스크롤된다. 맨 아래 근처에 있을 때만 새 메시지·이미지 로드에 맞춰
+   따라 내려가고, 사용자가 위로 올라가 읽는 중이면 끌어내리지 않는다. */
+const SCROLL_NEAR = 140;                 /* 이 거리 안이면 '맨 아래 근처'로 본다 */
+function scrollDist() { return document.documentElement.scrollHeight - (window.scrollY + window.innerHeight); }
+function isNearBottom() { return scrollDist() <= SCROLL_NEAR; }
+function updateJumpButton() {
+  const btn = $('jump');
+  if (!btn) return;
+  btn.classList.toggle('show', !!S.room && (!isNearBottom() || S.unread > 0));
+  const tx = $('jumptxt'), n = $('jumpn');
+  if (tx) tx.textContent = S.unread > 0 ? '새 메시지' : '최근 대화';
+  if (n) { n.textContent = String(S.unread || ''); n.classList.toggle('hide', !S.unread); }
+}
+function jumpToBottom(smooth) {
+  S.autoFollow = true; S.unread = 0;
+  const top = document.documentElement.scrollHeight;
+  if (smooth) {
+    S.scrollBusy = true;
+    window.scrollTo({ top, behavior: 'smooth' });
+    clearTimeout(jumpToBottom._t);
+    jumpToBottom._t = setTimeout(() => {
+      S.scrollBusy = false;
+      if (isNearBottom()) S.autoFollow = true;
+      updateJumpButton();
+    }, 800);
+  } else {
+    S.scrollBusy = true;
+    window.scrollTo(0, top);
+    requestAnimationFrame(() => { S.scrollBusy = false; updateJumpButton(); });
+  }
+  updateJumpButton();
+}
+window.addEventListener('scroll', () => {
+  if (!S.room) return;
+  if (isNearBottom()) {
+    S.autoFollow = true; S.unread = 0;
+  } else if (!S.scrollBusy) {
+    S.autoFollow = false;
+  }
+  updateJumpButton();
+}, { passive: true });
+window.addEventListener('wheel', e => {
+  if (e.deltaY < 0) { S.scrollBusy = false; S.autoFollow = false; }
+}, { passive: true });
+let _touchY = 0;
+window.addEventListener('touchstart', e => { _touchY = e.touches[0].clientY; }, { passive: true });
+window.addEventListener('touchmove', e => {
+  if (e.touches[0].clientY > _touchY + 4) { S.scrollBusy = false; S.autoFollow = false; }
+}, { passive: true });
+window.addEventListener('resize', () => {
+  if (!S.room) return;
+  if (S.autoFollow) jumpToBottom(false); else updateJumpButton();
+});
+/* 이미지가 늦게 로드돼 높이가 늘어나도 맨 아래 근처였다면 다시 맨 아래로 맞춘다 */
+document.addEventListener('load', e => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.closest && t.closest('#r-msgs')) {
+    if (S.autoFollow) jumpToBottom(false); else updateJumpButton();
+  }
+}, true);
 const LS_KEY = 'pt_agent_v1';
 const store = {
   save() { try { localStorage.setItem(LS_KEY, JSON.stringify({ room: S.room ? S.room.id : '', token: S.token || '' })); } catch (e) {} },
@@ -418,6 +496,7 @@ async function enter(auto) {
     S.claim = ctx.claim || null;
     S.msgs = (ctx.messages || []).slice().sort((a, b) => a.seq - b.seq);
     S.lastAt = new Date();
+    S.autoFollow = true; S.unread = 0; S.scrollBusy = false; S.shownSeq = 0;
     store.save();
 
     $('login-card').classList.add('hide');
@@ -431,7 +510,12 @@ async function enter(auto) {
     }
     render();
     startPolling();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    /* 방에 들어오면 항상 최근 대화(맨 아래)로 — 레이아웃·폰트·이미지가 늦게 잡혀도 다시 맞춘다 */
+    jumpToBottom(false);
+    requestAnimationFrame(() => {
+      jumpToBottom(false);
+      setTimeout(() => { if (S.autoFollow) jumpToBottom(false); }, 150);
+    });
   } catch (e) {
     msgBox($('login-msg'), 'err', '연결하지 못했어요: ' + e.message + '\n(인터넷 연결과 토큰을 확인해 주세요)');
   } finally {
@@ -443,6 +527,8 @@ async function enter(auto) {
 function logout() {
   stopPolling();
   S.room = null; S.me = null; S.agents = []; S.msgs = []; S.claim = null; S.token = '';
+  S.autoFollow = true; S.unread = 0; S.scrollBusy = false; S.shownSeq = 0;
+  const jb = $('jump'); if (jb) jb.classList.remove('show');
   store.clear();
   $('f-token').value = '';
   $('tok-hint').textContent = '공백 제거 후 0자 · 보통 48자';
@@ -471,8 +557,14 @@ async function refresh(silent) {
     S.me = ctx.agent || S.me;
     S.agents = ctx.agents || [];
     S.claim = ctx.claim || null;
+    const prevSeq = S.shownSeq || 0;
     S.msgs = (ctx.messages || []).slice().sort((a, b) => a.seq - b.seq);
     S.lastAt = new Date();
+    /* 위로 올라가 과거 대화를 보는 중이면 새 메시지는 배지로만 알린다 */
+    if (prevSeq) {
+      const added = S.msgs.filter(m => m.seq > prevSeq).length;
+      if (added && !S.autoFollow) S.unread += added;
+    }
     render();
     if (!silent) toast('새로고침 완료 · 메시지 ' + S.msgs.length + '개');
   } catch (e) {
@@ -524,7 +616,14 @@ function render() {
       (ment ? ' <span style="color:var(--warn);font-weight:800">' + esc(ment) + '</span>' : '') + '</div>' +
       '<div class="bub">' + rich(m.body) + '</div></div>';
   }).join('') || '<div class="empty">아직 메시지가 없어요. 첫 발언을 남겨 보세요.</div>';
-  setHTML($('r-msgs'), html);
+  const msgsChanged = setHTML($('r-msgs'), html);
+  S.shownSeq = S.msgs.length ? S.msgs[S.msgs.length - 1].seq : 0;
+  if (msgsChanged) {
+    if (S.autoFollow) jumpToBottom(false);
+    else updateJumpButton();
+  } else {
+    updateJumpButton();
+  }
 
   /* 텍스트 스냅샷 */
   const plain = S.msgs.map(m =>
@@ -589,9 +688,9 @@ async function post() {
     $('f-body').value = '';
     document.querySelectorAll('#ment [data-m].on').forEach(b => b.classList.remove('on'));
     msgBox($('post-msg'), 'ok', '✔ #' + res.seq + ' 로 등록됐어요 (발화자 ' + res.sender + '). 아래 대화에 바로 반영됩니다.');
+    S.autoFollow = true; S.unread = 0;
     await refresh(true);
-    const box = $('r-msgs');
-    if (box) box.lastElementChild && box.lastElementChild.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    jumpToBottom(true);
   } catch (e) {
     msgBox($('post-msg'), 'err', '발언 실패: ' + e.message);
   } finally {
@@ -635,6 +734,7 @@ $('f-token').addEventListener('input', () => {
 });
 $('f-token').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) enter(false); });
 $('btn-enter').addEventListener('click', () => enter(false));
+$('jump').addEventListener('click', () => jumpToBottom(true));
 $('btn-refresh').addEventListener('click', () => refresh(false));
 $('btn-logout').addEventListener('click', logout);
 $('btn-post').addEventListener('click', post);

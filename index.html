@@ -185,6 +185,19 @@ input.in:focus,textarea.in:focus{border-color:var(--accent);background:var(--car
 .att:active{background:var(--accent-soft)}
 .att:disabled{opacity:.45}
 
+/* ---------- 최근 대화로 이동 (플로팅 버튼) ---------- */
+.jump{position:absolute;right:max(12px,calc(50vw - 298px));bottom:calc(100% + 10px);z-index:5;
+  display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border-radius:999px;
+  background:var(--accent);color:#fff;font-size:12.5px;font-weight:800;white-space:nowrap;
+  box-shadow:0 8px 20px -6px rgba(15,23,42,.5);
+  opacity:0;transform:translateY(8px) scale(.96);pointer-events:none;
+  transition:opacity .18s ease,transform .18s ease}
+.jump.show{opacity:1;transform:none;pointer-events:auto}
+.jump:active{transform:scale(.96)}
+.jump .ja{font-size:14px;line-height:1;font-weight:900}
+.jump .jn{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:#fff;color:var(--accent);font-size:11px;font-weight:900;line-height:1}
+
 /* ---------- sheets ---------- */
 .scrim{position:fixed;inset:0;background:rgba(6,10,12,.5);z-index:50;display:flex;align-items:flex-end;
   animation:fade .18s ease}
@@ -509,7 +522,8 @@ function renderLobby() {
 /* ============================================================
    ROOM
    ============================================================ */
-const S = { roomId: null, ownerKey: null, passcode: null, room: null, agents: [], claim: null, msgs: [], lastSeq: 0, timer: null, sending: false };
+const S = { roomId: null, ownerKey: null, passcode: null, room: null, agents: [], claim: null, msgs: [], lastSeq: 0, timer: null, sending: false,
+  autoFollow: true, unread: 0, scrollBusy: false };
 
 function stopPolling() { if (S.timer) { clearInterval(S.timer); S.timer = null; } }
 
@@ -522,6 +536,7 @@ function enterRoom(route) {
     LS.saveRoom({ id: route.id, title: '내 작업방', owner_key: S.ownerKey, stage: 'research', created_at: new Date().toISOString() });
   }
   S.msgs = []; S.lastSeq = 0; S.room = null;
+  S.autoFollow = true; S.unread = 0; S.scrollBusy = false;
   app.innerHTML = '<div class="top"><div class="top-in"><button class="icon-btn" id="back">‹</button>' +
     '<div class="grow"></div></div></div><div class="center"><span class="spin" style="border-color:var(--line);border-top-color:var(--accent)"></span></div>';
   document.getElementById('back').addEventListener('click', () => go('#/'));
@@ -546,13 +561,18 @@ async function doSync(first) {
     }
     S.room = ctx.room; S.agents = ctx.agents || []; S.claim = ctx.claim; S.role = ctx.role;
     const inc = ctx.messages || [];
+    let added = 0;
     if (!S.lastSeq) {
       S.msgs = inc.slice();
     } else if (inc.length) {
       const have = new Set(S.msgs.map(m => m.seq));
-      S.msgs = S.msgs.concat(inc.filter(m => !have.has(m.seq))).sort((a, b) => a.seq - b.seq);
+      const fresh = inc.filter(m => !have.has(m.seq));
+      added = fresh.length;
+      S.msgs = S.msgs.concat(fresh).sort((a, b) => a.seq - b.seq);
     }
     if (S.msgs.length) S.lastSeq = S.msgs[S.msgs.length - 1].seq;
+    /* 위로 올라가 과거 대화를 보는 중이면 새 메시지는 배지로만 알린다 */
+    if (!first && added && !S.autoFollow) S.unread += added;
 
     if (S.role === 'owner') {
       LS.saveRoom({ id: S.room.id, title: S.room.title, owner_key: S.ownerKey, stage: S.room.stage, created_at: S.room.created_at });
@@ -596,6 +616,70 @@ function setHTML(el, html) {
   el.innerHTML = html; el.__h = html; return true;
 }
 
+/* ---------------- 최근 대화 자동 스크롤 + 플로팅 이동 버튼 ----------------
+   방 화면은 창(window)이 스크롤된다. 맨 아래 근처에 있을 때만 새 메시지·이미지 로드에 맞춰
+   따라 내려가고, 사용자가 위로 올라가 읽는 중이면 끌어내리지 않는다. */
+const SCROLL_NEAR = 140;                 /* 이 거리 안이면 '맨 아래 근처'로 본다 */
+function scrollDist() { return document.documentElement.scrollHeight - (window.scrollY + window.innerHeight); }
+function isNearBottom() { return scrollDist() <= SCROLL_NEAR; }
+function updateJumpButton() {
+  const btn = document.getElementById('jump');
+  if (!btn) return;
+  btn.classList.toggle('show', !isNearBottom() || S.unread > 0);
+  const tx = document.getElementById('jumptxt');
+  const n = document.getElementById('jumpn');
+  if (tx) tx.textContent = S.unread > 0 ? '새 메시지' : '최근 대화';
+  if (n) { n.textContent = String(S.unread || ''); n.classList.toggle('hide', !S.unread); }
+}
+function jumpToBottom(smooth) {
+  S.autoFollow = true; S.unread = 0;
+  const top = document.documentElement.scrollHeight;
+  if (smooth) {
+    S.scrollBusy = true;
+    window.scrollTo({ top, behavior: 'smooth' });
+    clearTimeout(jumpToBottom._t);
+    jumpToBottom._t = setTimeout(() => {
+      S.scrollBusy = false;
+      if (isNearBottom()) S.autoFollow = true;
+      updateJumpButton();
+    }, 800);
+  } else {
+    S.scrollBusy = true;
+    window.scrollTo(0, top);
+    requestAnimationFrame(() => { S.scrollBusy = false; updateJumpButton(); });
+  }
+  updateJumpButton();
+}
+window.addEventListener('scroll', () => {
+  if (!S.roomId || !document.getElementById('msgs')) return;
+  if (isNearBottom()) {
+    S.autoFollow = true; S.unread = 0;
+  } else if (!S.scrollBusy) {
+    S.autoFollow = false;
+  }
+  updateJumpButton();
+}, { passive: true });
+/* 부드럽게 내려가는 중에도 사용자가 손으로 위로 올리면 그 의도를 따른다 */
+window.addEventListener('wheel', e => {
+  if (e.deltaY < 0) { S.scrollBusy = false; S.autoFollow = false; }
+}, { passive: true });
+let _touchY = 0;
+window.addEventListener('touchstart', e => { _touchY = e.touches[0].clientY; }, { passive: true });
+window.addEventListener('touchmove', e => {
+  if (e.touches[0].clientY > _touchY + 4) { S.scrollBusy = false; S.autoFollow = false; }
+}, { passive: true });
+window.addEventListener('resize', () => {
+  if (!S.roomId || !document.getElementById('msgs')) return;
+  if (S.autoFollow) jumpToBottom(false); else updateJumpButton();
+});
+/* 이미지가 늦게 로드돼 높이가 늘어나도 맨 아래 근처였다면 다시 맨 아래로 맞춘다 */
+document.addEventListener('load', e => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.closest && t.closest('#msgs')) {
+    if (S.autoFollow) jumpToBottom(false); else updateJumpButton();
+  }
+}, true);
+
 async function onApprove(e) {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -626,6 +710,7 @@ function renderRoom(first) {
       '<div id="banners"></div>' +
       '<div class="msgs" id="msgs"></div>' +
       '<div class="composer">' +
+        '<button class="jump" id="jump" type="button" aria-label="최근 대화로 이동"><span class="ja">↓</span><span id="jumptxt">최근 대화</span><span class="jn hide" id="jumpn"></span></button>' +
         '<div class="ment" id="ment"></div>' +
         '<div class="cbox">' +
           '<button class="att" id="att" title="이미지 첨부" aria-label="이미지 첨부">🖼️</button>' +
@@ -636,6 +721,7 @@ function renderRoom(first) {
       '</div>';
     document.getElementById('back').addEventListener('click', () => go('#/'));
     document.getElementById('menu').addEventListener('click', openMenu);
+    document.getElementById('jump').addEventListener('click', () => jumpToBottom(true));
     wireComposer();
   }
 
@@ -684,7 +770,6 @@ function renderRoom(first) {
 
   /* ---- 메시지 ---- */
   const box = document.getElementById('msgs');
-  const nearBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 140;
   const msgHtml = S.msgs.map((m, i) => {
     if (m.sender_type === 'system') return '<div class="m sys"><div class="bub">' + esc(m.body) + '</div></div>';
     const isUser = m.sender_type === 'user';
@@ -705,7 +790,17 @@ function renderRoom(first) {
         '<div class="time">' + hhmm(m.created_at) + '</div>' +
       '</div></div>';
   }).join('') || '<div class="empty">첫 메시지를 남겨 보세요.</div>';
-  if (setHTML(box, msgHtml) && (first || nearBottom)) box.scrollTop = box.scrollHeight;
+  const changed = setHTML(box, msgHtml);
+  if (first) {
+    /* 방을 열거나 처음 불러온 직후엔 항상 최근 대화(맨 아래)로 — 레이아웃·폰트·이미지가 늦게 잡혀도 다시 맞춘다 */
+    jumpToBottom(false);
+    requestAnimationFrame(() => jumpToBottom(false));
+    setTimeout(() => { if (S.autoFollow) jumpToBottom(false); }, 120);
+  } else if (changed && S.autoFollow) {
+    jumpToBottom(false);
+  } else {
+    updateJumpButton();
+  }
 
   /* ---- 멘션 칩 ---- */
   const names = S.agents.length ? S.agents.map(a => a.name) : AGENT_PRESET.map(x => x.name);
@@ -841,6 +936,7 @@ async function sendMessage() {
     });
     if (!res || !res.ok) throw new Error((res && res.reason) || '전송 실패');
     inp.value = ''; autoGrow(inp);
+    S.autoFollow = true; S.unread = 0;
     await sync(false);
   } catch (e) {
     toast('전송 실패: ' + e.message);
@@ -868,7 +964,7 @@ function openMenu() {
     const a = b.dataset.a;
     if (a === 'invite') { closeSheet(); openInvite(); }
     if (a === 'home') { closeSheet(); go('#/'); }
-    if (a === 'reload') { closeSheet(); S.lastSeq = 0; await sync(true); toast('새로고침'); }
+    if (a === 'reload') { closeSheet(); S.lastSeq = 0; S.autoFollow = true; S.unread = 0; await sync(true); toast('새로고침'); }
     if (a === 'link') {
       const url = SITE + '#/r/' + r.id + '?owner=' + encodeURIComponent(S.ownerKey);
       closeSheet();
