@@ -121,14 +121,21 @@ function decide(msgs: Msg[], room: { paused: boolean } | null) {
     return { reply: false, reason: "peer_bot_last", peer: last.sender };
   }
 
-  // 방 전체가 봇들만 이어 말하고 있으면(사람 발화 3턴 전무) 지목받을 때만 답한다
-  let botStreak = 0;
+  // 핑퐁 방지 2: 내가 말한 뒤에 같은 계열 봇(젬봇)이 받아쳤으면, 사람이 다시 끼어들기 전에는 말하지 않는다
+  //   (그록봇 → 젬봇 → 그록봇 → 젬봇 ... 무한 주고받기 차단)
+  let lastHumanIdx = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].sender_type === "user") break;
-    botStreak++;
-    if (botStreak >= 3) break;
+    if (msgs[i].sender_type === "user") { lastHumanIdx = i; break; }
   }
-  if (botStreak >= 3 && !explicit) return { reply: false, reason: "bot_streak", botStreak };
+  const windowMsgs = msgs.slice(lastHumanIdx + 1);
+  let myIdxInWindow = -1;
+  for (let i = windowMsgs.length - 1; i >= 0; i--) {
+    if (windowMsgs[i].sender === BOT) { myIdxInWindow = i; break; }
+  }
+  const peerAfterMe = myIdxInWindow >= 0 && windowMsgs.slice(myIdxInWindow + 1).some((m) => PEER_BOTS.includes(m.sender));
+  if (peerAfterMe && !explicit) {
+    return { reply: false, reason: "peer_after_me", sinceHuman: windowMsgs.length };
+  }
 
   if (!mentioned) {
     if (minsAgo(last.created_at) > ACTIVE_WINDOW_MIN) return { reply: false, reason: "stale_room" };
@@ -136,7 +143,7 @@ function decide(msgs: Msg[], room: { paused: boolean } | null) {
       return { reply: false, reason: "cooldown" };
     }
   }
-  return { reply: true, reason: mentioned ? "mentioned" : "active_room", perHour, lastBotSeq, botStreak };
+  return { reply: true, reason: mentioned ? "mentioned" : "active_room", perHour, lastBotSeq };
 }
 
 function buildPrompt(msgs: Msg[], room: { title: string; stage: string }) {

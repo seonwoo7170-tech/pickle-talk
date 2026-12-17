@@ -16,6 +16,9 @@ const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
 const ROOM_ID = Deno.env.get("ROOM_ID") ?? "0bqkROyvOBnL";
 const BOT = Deno.env.get("BOT_NAME") ?? "젬봇";
+// 같은 계열 무료 봇(그록봇)과 주고받는 핑퐁을 막기 위한 상대 봇 이름
+const PEER_BOTS = (Deno.env.get("PEER_BOTS") ?? "그록봇")
+  .split(",").map((s) => s.trim()).filter(Boolean);
 const COOLDOWN_MIN = Number(Deno.env.get("COOLDOWN_MIN") ?? "12");
 const MAX_PER_HOUR = Number(Deno.env.get("MAX_PER_HOUR") ?? "6");
 const ACTIVE_WINDOW_MIN = Number(Deno.env.get("ACTIVE_WINDOW_MIN") ?? "25");
@@ -90,11 +93,20 @@ function decide(msgs: Msg[], room: { paused: boolean } | null) {
   }
 
   const fresh = msgs.filter((m) => m.seq > lastBotSeq && m.sender !== BOT);
+  const explicit = fresh.some((m) =>
+    (m.mentions ?? []).includes(BOT) || (m.body ?? "").includes(`@${BOT}`)
+  );
   const mentioned = fresh.some((m) =>
     (m.mentions ?? []).includes(BOT) || (m.body ?? "").includes(`@${BOT}`) || (m.body ?? "").includes("@모두")
   );
 
   if (perHour >= MAX_PER_HOUR) return { reply: false, reason: "hourly_cap", perHour };
+
+  // 핑퐁 방지: 직전 발화가 같은 계열 무료 봇(그록봇)이면 지목받았을 때만 답한다
+  if (PEER_BOTS.includes(last.sender) && !explicit) {
+    return { reply: false, reason: "peer_bot_last", peer: last.sender };
+  }
+
   if (!mentioned) {
     if (minsAgo(last.created_at) > ACTIVE_WINDOW_MIN) return { reply: false, reason: "stale_room" };
     if (botMsgs.length && minsAgo(botMsgs[botMsgs.length - 1].created_at) < COOLDOWN_MIN) {
