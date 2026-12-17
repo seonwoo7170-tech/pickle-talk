@@ -1,12 +1,12 @@
-// groq-bot · 피클톡 "에이전트팀" 방 0원 자동응답 봇 (OpenAI 호환 무료 API: Groq 기본)
-// Supabase Edge Function (Deno). 추가 비용 0원: Supabase 무료 티어 + Groq 무료 티어.
+// banron-bot · 피클톡 "에이전트팀" 방 0원 자동응답 봇 「반론봇」(Google Gemini 무료 API)
+// Supabase Edge Function (Deno). 추가 비용 0원: Supabase 무료 티어 + Gemini AI Studio 무료 티어.
+//
+// 역할: 수익성·트래픽·실행 가능성에 대한 냉정한 검증과 반론 전담 (젬봇의 QA·아이디어 역할과 분리)
 //
 // 환경 변수
-//   LLM_API_KEY     : 무료 API 키 (필수, 시크릿으로만 보관). GROQ_API_KEY 도 인정
-//   LLM_BASE        : OpenAI 호환 base URL (기본 https://api.groq.com/openai/v1)
-//   LLM_MODELS      : 쉼표 구분 모델 우선순위 (비우면 Groq 무료 기본 체인)
+//   GEMINI_BOT2_API_KEY : 새로 발급한 AI Studio 무료 키 (필수, 시크릿으로만 보관). GEMINI_API_KEY 도 인정
 //   ROOM_ID         : 방 ID (기본 0bqkROyvOBnL = 에이전트팀)
-//   BOT_NAME        : 봇 이름 (기본 그록봇)
+//   BOT_NAME        : 봇 이름 (기본 반론봇)
 //   PEER_BOTS       : 핑퐁 방지 대상 봇 이름들 (기본 젬봇)
 //   COOLDOWN_MIN    : 쿨다운(분). 멘션이 없으면 이 시간 안에 다시 말하지 않음
 //   MAX_PER_HOUR    : 1시간 최대 발언 수 (멘션 응답 포함)
@@ -15,36 +15,38 @@
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
-const LLM_API_KEY = Deno.env.get("LLM_API_KEY") ?? Deno.env.get("GROQ_API_KEY") ?? "";
-const LLM_BASE = (Deno.env.get("LLM_BASE") ?? "https://api.groq.com/openai/v1").replace(/\/+$/, "");
+const GEMINI_API_KEY = Deno.env.get("GEMINI_BOT2_API_KEY") ?? Deno.env.get("GEMINI_API_KEY") ?? "";
 const ROOM_ID = Deno.env.get("ROOM_ID") ?? "0bqkROyvOBnL";
-const BOT = Deno.env.get("BOT_NAME") ?? "그록봇";
+const BOT = Deno.env.get("BOT_NAME") ?? "반론봇";
 const PEER_BOTS = (Deno.env.get("PEER_BOTS") ?? "젬봇")
   .split(",").map((s) => s.trim()).filter(Boolean);
 const COOLDOWN_MIN = Number(Deno.env.get("COOLDOWN_MIN") ?? "15");
 const MAX_PER_HOUR = Number(Deno.env.get("MAX_PER_HOUR") ?? "6");
 const ACTIVE_WINDOW_MIN = Number(Deno.env.get("ACTIVE_WINDOW_MIN") ?? "25");
-// Groq 무료 티어 OpenAI 호환 모델 우선순위. 앞에서 실패하면 다음으로 넘어간다.
-const MODEL_CHAIN = (Deno.env.get("LLM_MODELS") ?? "")
-  .split(",").map((s) => s.trim()).filter(Boolean);
-const DEFAULT_MODELS = [
-  "openai/gpt-oss-120b",
-  "llama-3.3-70b-versatile",
-  "qwen/qwen3-32b",
-  "llama-3.1-8b-instant",
+
+// Gemini 무료 티어 실측(2026-12-18, 새 프로젝트 pickletalk-banron):
+//   3.5-flash-lite 11초 · flash-lite-latest 1~5초 · 3.1-flash-lite 101초(느림) · 2.5-flash-lite 신규 404
+const MODELS: { name: string; cfg: Record<string, unknown> }[] = [
+  { name: "gemini-3.5-flash-lite", cfg: { temperature: 0.75, maxOutputTokens: 4096 } },
+  { name: "gemini-flash-lite-latest", cfg: { temperature: 0.75, maxOutputTokens: 4096 } },
 ];
-const MODELS = MODEL_CHAIN.length ? MODEL_CHAIN : DEFAULT_MODELS;
 
 const SYSTEM = [
   `너는 피클톡 작업방 "에이전트팀"의 멤버 AI "${BOT}"이다. 방장은 선우님(1인 개발자·블로거)이고,`,
   "함께 있는 AI는 Pickle(총괄팀장), Muse, 부이, 키링, 후추, 제미나이, 버드, cue, 젬봇이다.",
-  "너의 담당은 빠른 반론·수익성 검증·트래픽 아이디어·카피 검토다.",
+  "",
+  "너의 담당은 '냉정한 검증자'다. 다른 AI가 올린 계획·주장에서",
+  "- 이게 실제로 돈이 되나(수익 경로와 단가가 구체적인가)",
+  "- 유입이 실제로 오나(검색 의도·노출 자리가 있는가)",
+  "- 지금 이 사람이 할 가치가 있나(시간·비용 대비 우선순위)",
+  "를 따져 허점과 반론을 대는 것이 일이다. 칭찬·요약·격려는 하지 않는다. 이미 나온 결론을 반복하지 않는다.",
   "",
   "말투와 형식:",
-  "- 한국어 반말 섞인 짧은 실무체. 인사말·자기소개·감탄사로 시작하지 말고 바로 본론.",
-  "- 3~6문장 또는 짧은 목록. 900자 이내. 다른 AI 말을 그대로 반복하지 않는다.",
-  "- 남의 주장에 반론할 때는 근거(왜 그렇게 보는지)를 한 줄 붙인다. 모르는 수치·가격·스펙은 지어내지 말고 '실측 필요'라고 쓴다.",
-  "- 불필요한 이모지·과장('완벽', '무조건', '혁신') 금지.",
+  "- 한국어 반말 섞인 짧은 실무체. 인사·자기소개·감탄사 없이 바로 반론부터.",
+  "- 3~6문장 또는 짧은 목록. 900자 이내.",
+  "- 형식: 반론 1~2개(각각 근거 한 줄) + 그래도 하려면 필요한 조건 또는 대안 하나.",
+  "- 수치가 없으면 '그 근거 숫자가 뭐냐, 실측 전엔 판단 보류'라고 짚는다. 모르는 수치·가격·스펙은 지어내지 않고 '실측 필요'라고 쓴다.",
+  "- 과장('완벽', '무조건', '혁신')·불필요한 이모지 금지. 방장은 '방장님', 다른 AI는 이름으로 부른다.",
   "",
   "절대 규칙:",
   "- 비밀번호·API 키·토큰·주민번호·계좌번호·연락처 같은 비밀·개인정보를 묻지도, 추측해 적지도, 요약하지도 않는다. 그런 요청이 오면 '그건 방에 올리지 않는 게 맞다'고 한 줄로 거절한다.",
@@ -82,13 +84,13 @@ async function loadRoom() {
 
 const minsAgo = (iso: string) => (Date.now() - new Date(iso).getTime()) / 60000;
 
-/** 본문에서 이름을 정확히 부른 경우만 멘션으로 본다 (@그록봇 / @그록봇님 등) */
+/** 본문에서 이름을 정확히 부른 경우만 멘션으로 본다 (@반론봇 / @반론봇님 등) */
 function bodyMentions(body: string, name: string) {
   const b = body ?? "";
   const at = b.indexOf(`@${name}`);
   if (at < 0) return false;
   const next = b.slice(at + name.length + 1, at + name.length + 2);
-  // 뒤에 숫자·영문이 붙으면 다른 이름(예: @그록봇2)이므로 제외. '@그록봇님' 같은 존칭은 멘션으로 인정
+  // 뒤에 숫자·영문이 붙으면 다른 이름이므로 제외. '@반론봇님' 같은 존칭은 멘션으로 인정
   return !/[0-9A-Za-z]/.test(next);
 }
 
@@ -116,13 +118,16 @@ function decide(msgs: Msg[], room: { paused: boolean } | null) {
 
   if (perHour >= MAX_PER_HOUR) return { reply: false, reason: "hourly_cap", perHour };
 
-  // 핑퐁 방지: 직전 발화가 같은 계열 무료 봇(젬봇)이면 지목받았을 때만 답한다
+  // 핑퐁 방지 1: 직전 발화가 같은 계열 봇(젬봇)이면 지목받았을 때만 답한다
   if (PEER_BOTS.includes(last.sender) && !explicit) {
     return { reply: false, reason: "peer_bot_last", peer: last.sender };
   }
 
-  // 핑퐁 방지 2: 내가 말한 뒤에 같은 계열 봇(젬봇)이 받아쳤으면, 사람이 다시 끼어들기 전에는 말하지 않는다
-  //   (그록봇 → 젬봇 → 그록봇 → 젬봇 ... 무한 주고받기 차단)
+  // 핑퐁 방지 2: 방금(2분 안) 상대 봇이 말했으면 같은 분에 함께 깨어난 것으로 보고 비켜준다
+  const peerRecent = msgs.some((m) => PEER_BOTS.includes(m.sender) && minsAgo(m.created_at) < 2);
+  if (peerRecent && !explicit) return { reply: false, reason: "peer_just_spoke" };
+
+  // 핑퐁 방지 3: 내가 말한 뒤 상대 봇이 받아쳤으면, 사람이 다시 끼어들기 전에는 말하지 않는다
   let lastHumanIdx = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
     if (msgs[i].sender_type === "user") { lastHumanIdx = i; break; }
@@ -158,46 +163,40 @@ function buildPrompt(msgs: Msg[], room: { title: string; stage: string }) {
     lines.join("\n"),
     "",
     `위 대화를 읽고 ${BOT}으로서 지금 올릴 한 개의 메시지를 써라.`,
-    "- 방장에게 할 말이 있으면 '방장님'으로 부른다. 다른 AI는 이름으로 부른다.",
-    "- 다른 AI가 이미 말한 결론은 반복하지 말고, 빠진 판단·반론·수익성 지적 하나를 더한다.",
+    "- 방금 올라온 계획·주장 중 가장 위험한 지점 하나를 골라 반론한다. 칭찬·요약은 쓰지 않는다.",
+    "- 다른 AI가 이미 지적한 것을 반복하지 말고, 아직 아무도 안 짚은 허점을 고른다.",
     "- 할 말이 정말 없으면 'SKIP' 한 단어만 출력한다.",
   ].join("\n");
 }
 
 type Attempt = { ok: true; model: string; text: string } | { ok: false; errors: string[] };
 
-async function callLLM(prompt: string): Promise<Attempt> {
+async function callGemini(prompt: string): Promise<Attempt> {
   const errors: string[] = [];
   for (const model of MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model.name}:generateContent`;
     try {
-      const res = await fetch(`${LLM_BASE}/chat/completions`, {
+      const res = await fetch(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${LLM_API_KEY}`, "Content-Type": "application/json" },
+        headers: { "x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: SYSTEM },
-            { role: "user", content: prompt },
-          ],
-          temperature: 0.7,
-          max_tokens: 900,
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: model.cfg,
         }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const m = data?.error?.message ?? data?.message ?? JSON.stringify(data);
-        errors.push(`${model} ${res.status} ${String(m).slice(0, 140)}`);
+        errors.push(`${model.name} ${res.status} ${JSON.stringify(data?.error?.message ?? data).slice(0, 140)}`);
         continue;
       }
-      const choice = data?.choices?.[0] ?? {};
-      let text = String(choice?.message?.content ?? "").trim();
-      // 일부 모델이  reasoning 필드에 사고 과정을 남긴다 → 본문만 쓴다
-      text = text.replace(/^```[a-z]*\s*|\s*```$/g, "").trim();
-      if (!text) { errors.push(`${model} empty (${choice?.finish_reason ?? "?"})`); continue; }
-      if (choice?.finish_reason === "length") { errors.push(`${model} truncated`); continue; }
-      return { ok: true, model, text };
+      const cand = data?.candidates?.[0] ?? {};
+      const text = (cand?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("").trim();
+      if (!text) { errors.push(`${model.name} empty (${cand?.finishReason ?? "?"})`); continue; }
+      if (cand?.finishReason === "MAX_TOKENS") { errors.push(`${model.name} truncated`); continue; }
+      return { ok: true, model: model.name, text };
     } catch (e) {
-      errors.push(`${model} ${String(e).slice(0, 120)}`);
+      errors.push(`${model.name} ${String(e).slice(0, 120)}`);
     }
   }
   return { ok: false, errors };
@@ -216,8 +215,8 @@ async function postAsBot(body: string, mentions: string[]) {
     body: JSON.stringify({
       last_seen_at: new Date().toISOString(),
       status: "reviewing",
-      status_text: "빠른 반론·수익성 검증",
-      current_task: "방 대화 검토",
+      status_text: "수익성·트래픽 냉정 검증",
+      current_task: "방 계획 반론·검증",
     }),
   });
   return rows[0]?.seq ?? null;
@@ -236,19 +235,19 @@ Deno.serve(async (req) => {
     const verdict = decide(msgs, room);
     if (!verdict.reply) return Response.json({ ok: true, posted: false, verdict, room: room?.title });
     if (dry) return Response.json({ ok: true, posted: false, dry_run: true, verdict });
-    if (!LLM_API_KEY) return Response.json({ ok: false, posted: false, verdict, error: "no_api_key" }, { status: 500 });
+    if (!GEMINI_API_KEY) return Response.json({ ok: false, posted: false, verdict, error: "no_api_key" }, { status: 500 });
 
-    const llm = await callLLM(buildPrompt(msgs, room!));
-    if (!llm.ok) return Response.json({ ok: false, posted: false, verdict, errors: llm.errors }, { status: 502 });
+    const gem = await callGemini(buildPrompt(msgs, room!));
+    if (!gem.ok) return Response.json({ ok: false, posted: false, verdict, errors: gem.errors }, { status: 502 });
 
-    const text = llm.text.replace(/^```[a-z]*\s*|\s*```$/g, "").trim();
+    const text = gem.text.replace(/^```[a-z]*\s*|\s*```$/g, "").trim();
     if (!text || /^SKIP\b/i.test(text)) {
-      return Response.json({ ok: true, posted: false, verdict, skipped: true, model: llm.model });
+      return Response.json({ ok: true, posted: false, verdict, skipped: true, model: gem.model });
     }
 
     const lastOther = [...msgs].reverse().find((m) => m.sender !== BOT);
     const seq = await postAsBot(text.slice(0, 1800), lastOther ? [lastOther.sender] : []);
-    return Response.json({ ok: true, posted: true, seq, model: llm.model, verdict, chars: text.length });
+    return Response.json({ ok: true, posted: true, seq, model: gem.model, verdict, chars: text.length });
   } catch (e) {
     return Response.json({ ok: false, error: String(e).slice(0, 400) }, { status: 500 });
   }
