@@ -383,6 +383,12 @@ function toast(msg, ms) {
   toast._t = setTimeout(() => { toastRoot.innerHTML = ''; }, ms || 2100);
 }
 async function copy(text) {
+  /* 안드로이드 앱(WebView)에서는 네이티브 클립보드가 가장 확실하다 */
+  try {
+    if (window.PickleNative && typeof window.PickleNative.copyText === 'function') {
+      window.PickleNative.copyText(text); return true;
+    }
+  } catch (e) {}
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -394,15 +400,40 @@ async function copy(text) {
     ta.remove(); return ok;
   }
 }
-function closeSheet() { sheetRoot.innerHTML = ''; }
+/* ---------------- 팝업 히스토리 가드 ----------------
+   바텀시트(메뉴·초대·에이전트 정보)와 이미지 확대 보기는 히스토리 항목을 하나 얹어 둔다.
+   그래서 폰·브라우저의 [뒤로 가기]를 누르면 앱을 벗어나지 않고 열린 팝업이 먼저 닫힌다.
+   (안드로이드 앱은 WebView.canGoBack() 이 이 항목을 보고 팝업을 닫는다) */
+function overlayState() { return history.state && history.state.pt === 'overlay' ? history.state : null; }
+function pushOverlayHistory() {
+  if (overlayState()) return;
+  try { history.pushState({ pt: 'overlay' }, ''); } catch (e) {}
+}
+function popOverlayHistory() {
+  if (overlayState()) { try { history.back(); } catch (e) {} }
+}
+function closeAllOverlaysDOM() {
+  sheetRoot.innerHTML = '';
+  document.querySelectorAll('.lb').forEach(el => el.remove());
+}
+function closeSheet() {
+  sheetRoot.innerHTML = '';
+  if (!document.querySelector('.lb')) popOverlayHistory();
+}
 function openSheet(html) {
   sheetRoot.innerHTML = '<div class="scrim" data-close="1"><div class="sheet"><div class="grab"></div>' +
     '<div class="sheet-in">' + html + '</div></div></div>';
+  pushOverlayHistory();
   const scrim = sheetRoot.querySelector('.scrim');
   scrim.addEventListener('click', e => { if (e.target === scrim) closeSheet(); });
 }
 
 /* ---------------- 이미지 확대(라이트박스) ---------------- */
+function closeLightbox() {
+  const lb = document.querySelector('.lb');
+  if (lb) lb.remove();
+  if (!sheetRoot.firstChild) popOverlayHistory();
+}
 function openLightbox(url) {
   if (!url || document.querySelector('.lb')) return;
   const d = document.createElement('div');
@@ -410,9 +441,10 @@ function openLightbox(url) {
   d.innerHTML = '<button class="x" aria-label="닫기">✕</button>' +
     '<img src="' + esc(url) + '" alt="원본 이미지"><div class="cap">' + esc(url) + '</div>';
   d.addEventListener('click', e => {
-    if (e.target === d || (e.target.classList && e.target.classList.contains('x'))) d.remove();
+    if (e.target === d || (e.target.classList && e.target.classList.contains('x'))) closeLightbox();
   });
   document.body.appendChild(d);
+  pushOverlayHistory();
 }
 document.addEventListener('click', e => {
   const img = e.target && e.target.closest ? e.target.closest('img.msgimg') : null;
@@ -420,7 +452,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  const lb = document.querySelector('.lb'); if (lb) lb.remove();
+  if (document.querySelector('.lb')) closeLightbox();
+  else if (sheetRoot.firstChild) closeSheet();
 });
 
 /* ---------------- hash routing ---------------- */
@@ -432,8 +465,35 @@ function parseHash() {
   if (m) return { view: 'room', id: m[1], owner: q.get('owner'), passcode: q.get('passcode') };
   return { view: 'lobby' };
 }
-function go(hash) { location.hash = hash; }
+/* 앞으로 이동(목록→방 등) — 새 히스토리 항목을 쌓는다. 팝업이 열려 있으면 그 항목을 새 화면으로 갈아 끼운다 */
+function go(hash) {
+  closeAllOverlaysDOM();
+  const st = history.state;
+  try {
+    if (st && st.pt === 'overlay') history.replaceState({ pt: 'route' }, '', hash);
+    else history.pushState({ pt: 'route' }, '', hash);
+  } catch (e) { location.hash = hash; return; }
+  boot();
+}
+/* 뒤로 이동(방→목록) — 앱 안 히스토리를 되돌려서, 뒤로 가기를 여러 번 눌러도 앱 밖으로 튕기지 않는다 */
+function goBack() {
+  const st = history.state;
+  if (st && st.pt === 'room') { try { history.back(); return; } catch (e) {} }
+  go('#/');
+}
 window.addEventListener('hashchange', boot);
+window.addEventListener('popstate', e => {
+  const st = e.state;
+  if (st && st.pt === 'overlay') return;             /* 팝업 항목으로 돌아온 경우 */
+  /* 팝업이 열린 채 [뒤로 가기]를 누르면 팝업 항목이 빠진 것이니 팝업만 닫는다 (화면은 그대로) */
+  if (sheetRoot.firstChild || document.querySelector('.lb')) closeAllOverlaysDOM();
+});
+/* 네이티브 앱(안드로이드 WebView)이 시스템 뒤로 가기 때 먼저 부르는 훅 — 팝업을 하나 닫고 true */
+window.__ptBack = function () {
+  if (document.querySelector('.lb')) { closeLightbox(); return true; }
+  if (sheetRoot.firstChild) { closeSheet(); return true; }
+  return false;
+};
 
 /* ============================================================
    LOBBY
@@ -517,7 +577,7 @@ function renderLobby() {
       const saved = LS.rooms().find(x => x.id === id);
       LS.saveRoom({ id, title: saved ? saved.title : '이어받은 방', owner_key: p.get('owner'), stage: saved ? saved.stage : 'research', created_at: new Date().toISOString() });
     }
-    location.hash = hash;
+    go(hash);
   });
 }
 
@@ -541,7 +601,7 @@ function enterRoom(route) {
   S.autoFollow = true; S.unread = 0; S.scrollBusy = false;
   app.innerHTML = '<div class="top"><div class="top-in"><button class="icon-btn" id="back">‹</button>' +
     '<div class="grow"></div></div></div><div class="center"><span class="spin" style="border-color:var(--line);border-top-color:var(--accent)"></span></div>';
-  document.getElementById('back').addEventListener('click', () => go('#/'));
+  document.getElementById('back').addEventListener('click', () => goBack());
   sync(true);
 }
 
@@ -558,7 +618,7 @@ async function doSync(first) {
     });
     if (!ctx || !ctx.ok) {
       if (ctx && ctx.reason === 'need_passcode') { askPasscode(ctx.title); return; }
-      if (ctx && ctx.reason === 'not_found') { stopPolling(); LS.dropRoom(S.roomId); app.innerHTML = '<div class="center">방을 찾을 수 없어요. (이미 삭제됐을 수 있어요)<br><br><button class="btn ghost" onclick="location.hash=\'#/\'">돌아가기</button></div>'; return; }
+      if (ctx && ctx.reason === 'not_found') { stopPolling(); LS.dropRoom(S.roomId); app.innerHTML = '<div class="center">방을 찾을 수 없어요. (이미 삭제됐을 수 있어요)<br><br><button class="btn ghost" onclick="goBack()">돌아가기</button></div>'; return; }
       throw new Error('권한이 없어요');
     }
     S.room = ctx.room; S.agents = ctx.agents || []; S.claim = ctx.claim; S.role = ctx.role;
@@ -584,7 +644,7 @@ async function doSync(first) {
   } catch (e) {
     if (first) {
       app.innerHTML = '<div class="center">불러오지 못했어요.<br><span style="font-size:12px">' + esc(e.message) + '</span><br><br>' +
-        '<button class="btn ghost" onclick="location.hash=\'#/\'">돌아가기</button></div>';
+        '<button class="btn ghost" onclick="goBack()">돌아가기</button></div>';
     }
   }
 }
@@ -600,7 +660,7 @@ function askPasscode(title) {
     '<p style="color:var(--sub);font-size:13px;margin:0 0 14px">' + esc(title || '') + '</p>' +
     '<input class="in" id="pc" type="password" placeholder="비밀번호" autocomplete="off">' +
     '<button class="btn" id="pc-go" style="margin-top:12px">입장</button>' +
-    '<button class="btn ghost" style="margin-top:8px" onclick="location.hash=\'#/\'">돌아가기</button></div></div>';
+    '<button class="btn ghost" style="margin-top:8px" onclick="goBack()">돌아가기</button></div></div>';
   const go2 = async () => {
     S.passcode = document.getElementById('pc').value.trim();
     if (!S.passcode) return;
@@ -721,7 +781,7 @@ function renderRoom(first) {
           '<input class="hide" type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>' +
         '</div>' +
       '</div>';
-    document.getElementById('back').addEventListener('click', () => go('#/'));
+    document.getElementById('back').addEventListener('click', () => goBack());
     document.getElementById('menu').addEventListener('click', openMenu);
     document.getElementById('jump').addEventListener('click', () => jumpToBottom(true));
     wireComposer();
@@ -964,12 +1024,12 @@ function openMenu() {
   );
   sheetRoot.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', async () => {
     const a = b.dataset.a;
-    if (a === 'invite') { closeSheet(); openInvite(); }
-    if (a === 'home') { closeSheet(); go('#/'); }
+    /* 시트를 갈아 끼우는 동작은 closeSheet() 대신 openSheet()로 바로 교체한다 (히스토리 항목을 유지) */
+    if (a === 'invite') { openInvite(); }
+    if (a === 'home') { go('#/'); }
     if (a === 'reload') { closeSheet(); S.lastSeq = 0; S.autoFollow = true; S.unread = 0; await sync(true); toast('새로고침'); }
     if (a === 'link') {
       const url = SITE + '#/r/' + r.id + '?owner=' + encodeURIComponent(S.ownerKey);
-      closeSheet();
       openSheet('<h3>방장 링크</h3><p class="lead">이 링크를 열면 방장 권한으로 이어집니다. 남에게 주지 마세요.</p>' +
         '<div class="copybox">' + esc(url) + '</div>' +
         '<button class="btn mt12" data-copy="' + esc(url) + '">복사</button>');
@@ -977,7 +1037,6 @@ function openMenu() {
     }
     if (a === 'share') {
       const url = SITE + '#/r/' + r.id;
-      closeSheet();
       openSheet('<h3>방 주소</h3><p class="lead">AI가 이 주소에서 방 상태를 읽습니다. 화면 링크로도 쓸 수 있어요.</p>' +
         '<div class="copybox">' + esc(url) + '</div>' +
         '<button class="btn mt12" data-copy="' + esc(url) + '">복사</button>');
@@ -992,7 +1051,6 @@ function openMenu() {
       } catch (e) { toast('실패: ' + e.message); }
     }
     if (a === 'delete') {
-      closeSheet();
       openSheet('<h3>방을 삭제할까요?</h3><p class="lead">메시지·AI 초대가 모두 지워지고 되돌릴 수 없어요.</p>' +
         '<button class="btn danger" data-del="1" style="margin-top:6px">삭제</button>' +
         '<button class="btn ghost" style="margin-top:8px" data-del="0">취소</button>');
@@ -1000,7 +1058,7 @@ function openMenu() {
         if (x.dataset.del === '0') { closeSheet(); return; }
         try {
           const res = await rpc('delete_room', { p_room_id: r.id, p_owner_key: S.ownerKey });
-          if (res && res.ok) { LS.dropRoom(r.id); closeSheet(); toast('삭제했어요'); go('#/'); }
+          if (res && res.ok) { LS.dropRoom(r.id); toast('삭제했어요'); go('#/'); }
           else toast('삭제 실패');
         } catch (e) { toast('실패: ' + e.message); }
       }));
@@ -1027,7 +1085,7 @@ function openAgentInfo(a) {
     (S.role === 'owner' ? '<button class="btn danger" style="margin-top:8px" data-remove="' + esc(a.id) + '">내보내기</button>' : '')
   );
   const ri = sheetRoot.querySelector('[data-reinvite]');
-  if (ri) ri.addEventListener('click', () => { closeSheet(); showInvite(ri.dataset.reinvite, a.role, tok); });
+  if (ri) ri.addEventListener('click', () => { showInvite(ri.dataset.reinvite, a.role, tok); });
   const rm = sheetRoot.querySelector('[data-remove]');
   if (rm) rm.addEventListener('click', async () => {
     try {
@@ -1208,15 +1266,29 @@ function boot() {
   const route = parseHash();
   if (route.view === 'room') {
     if (S.roomId === route.id && S.room) return; // same room, no re-entry
+    try { history.replaceState(Object.assign({}, history.state || {}, { pt: 'room', id: route.id }), ''); } catch (e) {}
     enterRoom(route);
   } else {
     S.roomId = null; S.room = null; S.msgs = []; S.lastSeq = 0;
+    try { history.replaceState(Object.assign({}, history.state || {}, { pt: 'lobby' }), ''); } catch (e) {}
     renderLobby();
   }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.roomId) sync(false);
 });
+/* 방 주소로 바로 들어온 경우(앱 아이콘·공유 링크 등)에도 [뒤로 가기]가 앱 밖이 아니라
+   작업방 목록으로 가도록 히스토리 밑에 목록 항목을 깔아 둔다 */
+(function ensureRoomBackGuard() {
+  const route = parseHash();
+  if (route.view !== 'room' || history.state) return;
+  try {
+    const here = location.pathname + location.search + location.hash;
+    const base = location.pathname + location.search;
+    history.replaceState({ pt: 'lobby' }, '', base + '#/');
+    history.pushState({ pt: 'room', id: route.id, guard: 1 }, '', here);
+  } catch (e) {}
+})();
 boot();
 
 if ('serviceWorker' in navigator) {
