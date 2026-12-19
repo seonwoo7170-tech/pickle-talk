@@ -88,9 +88,13 @@ input.in:focus,textarea.in:focus{border-color:var(--accent);background:var(--car
 .chip.gray{background:var(--sys);color:var(--sub)}
 .chip.warn{background:var(--warn-soft);color:var(--warn)}
 
+/* ---------- room sticky head (헤더·단계·AI 상태바·배너를 한 덩어리로 화면 위에 고정) ---------- */
+.rhead{position:sticky;top:0;z-index:30;background:var(--bg)}
+.rhead .top{position:static}
+
 /* ---------- stage bar ---------- */
 .stagebar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--card);
-  border-bottom:1px solid var(--line);position:sticky;top:56px;z-index:15}
+  border-bottom:1px solid var(--line)}
 .seg{flex:1;text-align:center;font-size:12px;font-weight:700;color:var(--sub);padding:7px 4px;
   border-radius:10px;background:var(--bg);white-space:nowrap}
 .seg.on{background:var(--accent);color:#fff}
@@ -761,15 +765,17 @@ function renderRoom(first) {
 
   if (!built || first) {
     app.innerHTML =
-      '<div class="top"><div class="top-in">' +
-        '<button class="icon-btn" id="back">‹</button>' +
-        '<div class="grow"><div class="title-mini" id="rtitle"></div>' +
-        '<div class="sub-mini" id="rsub"></div></div>' +
-        '<button class="icon-btn" id="menu">⋯</button>' +
-      '</div></div>' +
-      '<div class="stagebar" id="stagebar"></div>' +
-      '<div class="agents" id="agents"></div>' +
-      '<div id="banners"></div>' +
+      '<div class="rhead" id="rhead">' +
+        '<div class="top"><div class="top-in">' +
+          '<button class="icon-btn" id="back">‹</button>' +
+          '<div class="grow"><div class="title-mini" id="rtitle"></div>' +
+          '<div class="sub-mini" id="rsub"></div></div>' +
+          '<button class="icon-btn" id="menu">⋯</button>' +
+        '</div></div>' +
+        '<div class="stagebar" id="stagebar"></div>' +
+        '<div class="agents" id="agents"></div>' +
+        '<div id="banners"></div>' +
+      '</div>' +
       '<div class="msgs" id="msgs"></div>' +
       '<div class="composer">' +
         '<button class="jump" id="jump" type="button" aria-label="최근 대화로 이동"><span class="ja">↓</span><span id="jumptxt">최근 대화</span><span class="jn hide" id="jumpn"></span></button>' +

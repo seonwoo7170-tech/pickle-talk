@@ -3,7 +3,7 @@
    - 아이콘·매니페스트: cache-first
    - Supabase API: 절대 캐시하지 않음
 */
-const CACHE = 'pickle-talk-v8';
+const CACHE = 'pickle-talk-v9';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
